@@ -251,6 +251,7 @@ public class CompanionView extends View {
     private final RectF optBtnBox = new RectF();
     private boolean optPopupOpen;
     private int optStrat = 0;   // 0 Equilibrado, 1 Farm AP, 2 Jefes
+    private int lastOptSeq = -1;
     private final RectF optModalBox = new RectF();
     private final RectF[] optStratBoxes = { new RectF(), new RectF(), new RectF() };
     private final RectF[] optChoiceBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
@@ -329,6 +330,13 @@ public class CompanionView extends View {
             if (guide == null && android.os.SystemClock.uptimeMillis() - guideCheckedAt > 2000) refreshGuide();
             String gs = GuideInstaller.status;
             if (gs != null && System.currentTimeMillis() < GuideInstaller.statusUntil) { flash = gs; flashUntil = GuideInstaller.statusUntil; }
+            int oseq = state.optInt("optseq", 0);
+            if (lastOptSeq < 0) lastOptSeq = oseq;
+            else if (oseq != lastOptSeq) {
+                lastOptSeq = oseq;
+                String om = state.optString("optmsg");
+                if (!om.isEmpty()) { flash = om; flashUntil = System.currentTimeMillis() + 2600; }
+            }
             invalidate();
             handler.postDelayed(this, battleNow ? 50 : 100);
         }
@@ -1304,11 +1312,13 @@ public class CompanionView extends View {
             if (m == null) continue;
             if (i > 0) y += 16 * u;
             String name = m.optString("name");
-            float nw = measure(name, 36 * u);
-            label(c, name, in.left, y + 40 * u, 36 * u, WHITE, Paint.Align.LEFT);
+            String roleTag = tacticalMode ? StoryGuide.roleName(m.optInt("id", -1)) : "";
+            String heading = roleTag.isEmpty() ? name : name + " · " + roleTag;
+            float nw = measure(heading, 30 * u);
+            label(c, heading, in.left, y + 40 * u, tacticalMode ? 30 * u : 36 * u, WHITE, Paint.Align.LEFT);
             List<String> eq = new ArrayList<>();
             for (String k : new String[] { "wpn", "arm", "acc" }) if (!m.optString(k).isEmpty()) eq.add(m.optString(k));
-            fitLabel(c, android.text.TextUtils.join(" · ", eq), in.right, y + 38 * u, 24 * u, in.width() - nw - 30 * u, LABEL, Paint.Align.RIGHT);
+            fitLabel(c, android.text.TextUtils.join(" · ", eq), in.right, y + 38 * u, 23 * u, Math.max(80 * u, in.width() - nw - 20 * u), LABEL, Paint.Align.RIGHT);
             y += 54 * u;
             JSONArray mats = m.optJSONArray("mat");
             if (mats == null || mats.length() == 0) {
@@ -1566,9 +1576,11 @@ public class CompanionView extends View {
 
         // Card 1: ¿Dónde ir ahora?
         y = drawGuideCard(c, in, y, u, "¿Dónde ir ahora?", new String[]{ ch.where }, 0xFF183060, 0xFF80C8FF, false);
-        // Card 2: Pistas paso a paso
+        // Card 2: Equipo recomendado para esta zona
+        y = drawGuideCard(c, in, y, u, "Equipo recomendado en esta zona", new String[]{ ch.team }, 0xFF123A30, 0xFF80F0B8, false);
+        // Card 3: Pistas paso a paso
         y = drawGuideCard(c, in, y, u, "Pistas y pasos", ch.hints, 0xFF14244C, 0xFF9AE8B0, true);
-        // Card 3: Secundarias disponibles aquí
+        // Card 4: Secundarias disponibles aquí
         y = drawGuideCard(c, in, y, u, "Opcional y secundarias", ch.sidequests, 0xFF1A2048, 0xFFE0B8FF, true);
         // Card 4: Perdibles en este tramo (if viewing current chapter)
         if (idx == curIdx) {
@@ -1760,8 +1772,8 @@ public class CompanionView extends View {
         float pl = (W - pw) / 2f, pt = Math.max(14 * u, (H - ph) / 2f);
         optModalBox.set(pl, pt, pl + pw, pt + ph);
         window(c, pl, pt, pl + pw, pt + ph);
-        label(c, "Optimizar y Builds", pl + pw / 2f, pt + 42 * u, 32 * u, GOLD, Paint.Align.CENTER);
-        fitLabel(c, "Elige estrategia para los 3 personajes activos (conserva objetos y AP)", pl + pw / 2f, pt + 72 * u, 21 * u, pw - 36 * u, LIGHT, Paint.Align.CENTER);
+        label(c, "Optimizar y Builds (Roles de Lore)", pl + pw / 2f, pt + 42 * u, 30 * u, GOLD, Paint.Align.CENTER);
+        fitLabel(c, "Aeris Supp · Barret Tanque · Tifa/Cloud/Cid DPS · Yuffie Morfo (Morfo siempre equipado)", pl + pw / 2f, pt + 72 * u, 19 * u, pw - 36 * u, LIGHT, Paint.Align.CENTER);
 
         // Strategy selector row: Equilibrado / Farm AP / Jefes
         float y = pt + 86 * u;
@@ -2964,7 +2976,7 @@ public class CompanionView extends View {
         case MotionEvent.ACTION_MOVE:
             if (dragging) {
                 float dy = y - dragY0;
-                if (Math.abs(dy) > 14 * u) dragMoved = true;
+                if (Math.abs(dy) > 22 * u) dragMoved = true;
                 if (dragMoved) { scroll[shownView] = dragScroll0 - dy; invalidate(); }
             }
             return true;
