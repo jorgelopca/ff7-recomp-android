@@ -995,6 +995,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         if (portrait || split || overlay) panel = new CompanionView(this);
         if (panel != null) panel.setGameArt(getIntent().getBooleanExtra("game_art", false));
         if (panel != null) panel.setMissables(getIntent().getBooleanExtra("missables", true));
+        if (panel != null) panel.setTacticalMode(getIntent().getBooleanExtra("tactical_mode", true));
         if (panel != null) panel.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
         if (panel != null) panel.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
         if (panel != null) panel.setBattleMenuFull(getIntent().getBooleanExtra("battle_menu_full", false));
@@ -1184,6 +1185,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback {
         CompanionView panels = new CompanionView(ctx);
         panels.setGameArt(getIntent().getBooleanExtra("game_art", false));
         panels.setMissables(getIntent().getBooleanExtra("missables", true));
+        panels.setTacticalMode(getIntent().getBooleanExtra("tactical_mode", true));
         panels.setBattleMenu(getIntent().getBooleanExtra("battle_menu", true));
         panels.setBattleMenuHideTop(getIntent().getBooleanExtra("battle_menu_hide", true));
         panels.setBattleMenuFull(getIntent().getBooleanExtra("battle_menu_full", false));
