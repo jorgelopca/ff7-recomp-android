@@ -47,7 +47,9 @@ public class CompanionView extends View {
     static native String nativeModPath(String rel);
     private static native int[] nativeArtPixels(String path);
 
-    private static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_SLOW = 6;   // companion.cpp / boosters.cpp
+    private static final int CMD_SPEED = 1, CMD_SAVE = 2, CMD_LOAD = 3, CMD_BATTLES = 4, CMD_BPLUS = 5, CMD_SLOW = 6,
+            CMD_OPT_ALL = 7, CMD_OPT_EQUIP = 8, CMD_OPT_MATERIA = 9,
+            CMD_UNDO = 16, CMD_SAVE_B1 = 17, CMD_LOAD_B1 = 18, CMD_SAVE_B2 = 19, CMD_LOAD_B2 = 20;   // companion.cpp / boosters.cpp
     private static final int PAD_Y = 0x8000;   // Triangle: the game's main menu
 
     // FF7's menu colours
@@ -144,9 +146,11 @@ public class CompanionView extends View {
     private float drawMissables(Canvas c, RectF in, float y, float u, Missables.Stretch ms) {
         float size = 29 * u, lh = 40 * u;
         y += 44 * u;
-        for (String line : wrap(ms.heading, 31 * u, in.width())) { label(c, line, in.left, y, 31 * u, 0xFFFFD24A, Paint.Align.LEFT); y += lh; }
+        String heading = tacticalMode ? ms.headingEs : ms.heading;
+        String[] things = tacticalMode ? ms.thingsEs : ms.things;
+        for (String line : wrap(heading, 31 * u, in.width())) { label(c, line, in.left, y, 31 * u, 0xFFFFD24A, Paint.Align.LEFT); y += lh; }
         y += 6 * u;
-        for (String thing : ms.things) {
+        for (String thing : things) {
             boolean first = true;
             for (String line : wrap(thing, size, in.width() - 34 * u)) {
                 if (first) label(c, "•", in.left + 8 * u, y, size, 0xFFFFD24A, Paint.Align.LEFT);
@@ -208,20 +212,64 @@ public class CompanionView extends View {
 
     // ---- tabs ---------------------------------------------------------------------------------
     private static final String[] TABS = { "Auto", "Materia", "Map", "Items", "Key items", "Extras" };
-    private static final int V_ENEMIES = 0, V_MATERIA = 1, V_MAP = 2, V_ITEMS = 3, V_KEYS = 4, V_EXTRAS = 5;
-    private int tab;                                   // 0 Auto, else the view (V_MATERIA..V_EXTRAS)
+    private static final String[] TABS_ES = { "Auto", "Guía", "Materias", "Mapa", "Objetos", "Estados", "Extras" };
+    private static final int V_ENEMIES = 0, V_GUIDE = 1, V_MATERIA = 2, V_MAP = 3, V_ITEMS = 4, V_KEYS = 5, V_STATUSES = 6, V_EXTRAS = 7;
+    private boolean tacticalMode = true;
+    void setTacticalMode(boolean on) {
+        tacticalMode = on;
+        if (tab >= activeTabs().length) tab = 0;
+        invalidate();
+    }
+    private String[] activeTabs() { return tacticalMode ? TABS_ES : TABS; }
+
+    private int tab;                                   // 0 Auto, else tab index
     private boolean wide;                              // the party column hidden («)
-    private final RectF[] tabBoxes = new RectF[TABS.length + 1];
+    private final RectF[] tabBoxes = new RectF[TABS_ES.length + 1];
     private int pressedTab = -1;
     private final RectF panelBox = new RectF();
-    private final float[] scroll = new float[6];
-    private final float[] contentH = new float[6];
+    private final float[] scroll = new float[8];
+    private final float[] contentH = new float[8];
     private int shownView = V_ITEMS;
     private float dragY0, dragScroll0;
     private boolean dragging, dragMoved;
+    private float tapDownX, tapDownY;
+    private boolean tapCandidate;
     // Extras: its toggle buttons, as drawn (box, command)
     private final List<RectF> toggleBoxes = new ArrayList<>();
     private final List<Integer> toggleCmds = new ArrayList<>();
+    // Tactical Mode: tappable status chips (party + enemies) and floating tooltip popup
+    private static final class StatusChipHit {
+        final RectF box; final String key;
+        StatusChipHit(RectF box, String key) { this.box = box; this.key = key; }
+    }
+    private final List<StatusChipHit> statusChipHits = new ArrayList<>();
+    private StatusGuide.Entry statusPopup;
+    // Tactical Mode: Materias sub-tabs + Optimizer/Presets/Undo modal
+    private static final String[] MAT_SUBS = { "Equipadas", "Activos", "Posibles", "Guía" };
+    private int matSub = 0;
+    private final RectF[] matSubBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private final RectF optBtnBox = new RectF();
+    private boolean optPopupOpen;
+    private int optStrat = 0;   // 0 Equilibrado, 1 Farm AP, 2 Jefes
+    private final RectF optModalBox = new RectF();
+    private final RectF[] optStratBoxes = { new RectF(), new RectF(), new RectF() };
+    private final RectF[] optChoiceBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private final RectF[] optPresetBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private final RectF optUndoBox = new RectF();
+    // Tactical Mode: Guía sub-tabs (Historia / Hab. Enem. / Límites / Chocobos) & chapter browser
+    private static final String[] GUIDE_SUBS = { "Historia", "Hab. Enem.", "Límites", "Chocobos" };
+    private int guideSub = 0;
+    private int storyManualIdx = -1;   // -1 = follow live Game Moment
+    private final RectF[] guideSubBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private final RectF storyPrevBox = new RectF(), storyNextBox = new RectF(), storyNowBox = new RectF();
+    private final RectF goalStripBox = new RectF();
+    // Tactical Mode: Items filter (Todos / Consumibles / Equipo / Clave)
+    private static final String[] ITEM_FILTERS = { "Todos", "Consumibles", "Equipo", "Clave" };
+    private int itemFilter = 0;
+    private final RectF[] itemFilterBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    // Tactical Mode: World Map POIs toggle
+    private boolean mapPoisOn = true;
+    private final RectF mapPoiBtnBox = new RectF();
 
     // Pixel Guide (a game guide app, requested in the comments): a book at the top right opens
     // it here on the bottom screen; when it is not installed the book offers to install it.
@@ -297,7 +345,7 @@ public class CompanionView extends View {
         refreshGuide();
         for (int i = 0; i < tabBoxes.length; i++) tabBoxes[i] = new RectF();
         prefs = c.getSharedPreferences("companion", Context.MODE_PRIVATE);
-        tab = Math.max(0, Math.min(TABS.length - 1, prefs.getInt("tab", 0)));
+        tab = Math.max(0, Math.min(TABS_ES.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
@@ -433,6 +481,16 @@ public class CompanionView extends View {
         final float W = getWidth(), H = getHeight(), u = u(), pad = 14 * u;
         fill.setShader(null);
         bmShown = false;
+        statusChipHits.clear();
+        for (RectF mb : matSubBoxes) mb.setEmpty();
+        for (RectF gb : guideSubBoxes) gb.setEmpty();
+        for (RectF fb : itemFilterBoxes) fb.setEmpty();
+        optBtnBox.setEmpty();
+        storyPrevBox.setEmpty();
+        storyNextBox.setEmpty();
+        storyNowBox.setEmpty();
+        goalStripBox.setEmpty();
+        mapPoiBtnBox.setEmpty();
         if (state.optInt("ready") != 1) {
             fill.setColor(Color.BLACK);
             c.drawRect(0, 0, W, H, fill);      // blank until a game is under way (companion.cpp)
@@ -451,7 +509,8 @@ public class CompanionView extends View {
 
         JSONArray layout = state.optJSONArray("layout");
         if (!battle) bmMore = bmFull;   // each battle starts as Settings > Display chose
-        JSONObject bmCompact = battle && battleMenuOn && !bmMore && onHide == null && (layout == null || layout.length() == 0)
+        boolean bmEnabled = battleMenuOn && !tacticalMode;
+        JSONObject bmCompact = battle && bmEnabled && !bmMore && onHide == null && (layout == null || layout.length() == 0)
                 ? state.optJSONObject("bm") : null;
         if (bmCompact != null) {
             // the battle on its own: the turn, the commands and More (the HP is on the top screen)
@@ -487,7 +546,7 @@ public class CompanionView extends View {
             drawTabs(c, pad, tabT, W - pad, tabT + tabH, u);
             float bodyT = tabT + tabH + 12 * u, bodyB = deckT - (deck ? 12 * u : pad);
             int view = resolveView(mode);
-            JSONObject bm = battle && battleMenuOn && tab == 0 ? state.optJSONObject("bm") : null;
+            JSONObject bm = battle && bmEnabled && tab == 0 ? state.optJSONObject("bm") : null;
             if (bm != null) {
                 drawBattleMenu(c, new RectF(pad, bodyT, W - pad, bodyB), u, bm, false);
             } else {
@@ -526,13 +585,104 @@ public class CompanionView extends View {
                 stroke.setStrokeWidth(2 * u);
                 c.drawRoundRect(stripBox, 10 * u, 10 * u, stroke);
                 int n = ms.things.length;
-                label(c, "Can be missed here: " + n + (missOpen ? "  \u25B4" : "  \u25BE"), stripBox.left + 20 * u,
+                String missTxt = tacticalMode ? "Perdibles aquí: " + n : "Can be missed here: " + n;
+                label(c, missTxt + (missOpen ? "  \u25B4" : "  \u25BE"), stripBox.left + 20 * u,
                         stripBox.centerY() + 11 * u, 30 * u, 0xFFFFD24A, Paint.Align.LEFT);
                 inner.top += sh + 10 * u;
                 missList = missOpen;
             }
+            if (tacticalMode && !battle && tab == 0 && !missList && view == V_ITEMS) {
+                // Quick objective strip on Auto (tap jumps to Guía -> Historia)
+                StoryGuide.Chapter curCh = StoryGuide.at(state.optInt("gm", -1));
+                float gh = (nar ? 56 : 46) * u;
+                goalStripBox.set(inner.left, inner.top, inner.right, inner.top + gh);
+                fill.setShader(null);
+                fill.setColor(0xFF162A58);
+                c.drawRoundRect(goalStripBox, 10 * u, 10 * u, fill);
+                stroke.setColor(0x807FC8FF);
+                stroke.setStrokeWidth(2 * u);
+                c.drawRoundRect(goalStripBox, 10 * u, 10 * u, stroke);
+                fitLabel(c, "Objetivo: " + curCh.title + "  ▸", goalStripBox.left + 16 * u,
+                        goalStripBox.centerY() + 9 * u, 24 * u, goalStripBox.width() - 32 * u, 0xFFB8E0FF, Paint.Align.LEFT);
+                inner.top += gh + 10 * u;
+            }
+            if (tacticalMode && !missList && view == V_GUIDE) {
+                float sh = (nar ? 62 : 52) * u, gap = 8 * u;
+                float bw = (inner.width() - gap * (GUIDE_SUBS.length - 1)) / GUIDE_SUBS.length;
+                for (int i = 0; i < GUIDE_SUBS.length; i++) {
+                    float bx = inner.left + i * (bw + gap);
+                    guideSubBoxes[i].set(bx, inner.top, bx + bw, inner.top + sh);
+                    boolean sel = (i == guideSub);
+                    if (sel) goldWindow(c, guideSubBoxes[i], true);
+                    else {
+                        fill.setShader(null);
+                        fill.setColor(0xFF1A2858);
+                        c.drawRoundRect(guideSubBoxes[i], 10 * u, 10 * u, fill);
+                        stroke.setColor(0x60FFFFFF);
+                        stroke.setStrokeWidth(2 * u);
+                        c.drawRoundRect(guideSubBoxes[i], 10 * u, 10 * u, stroke);
+                    }
+                    fitLabel(c, GUIDE_SUBS[i], guideSubBoxes[i].centerX(), guideSubBoxes[i].centerY() + 9 * u, 24 * u, bw - 10 * u,
+                            sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
+                }
+                inner.top += sh + 10 * u;
+            }
+            if (tacticalMode && !missList && view == V_ITEMS) {
+                float sh = (nar ? 56 : 48) * u, gap = 8 * u;
+                float bw = (inner.width() - gap * (ITEM_FILTERS.length - 1)) / ITEM_FILTERS.length;
+                for (int i = 0; i < ITEM_FILTERS.length; i++) {
+                    float bx = inner.left + i * (bw + gap);
+                    itemFilterBoxes[i].set(bx, inner.top, bx + bw, inner.top + sh);
+                    boolean sel = (i == itemFilter);
+                    if (sel) goldWindow(c, itemFilterBoxes[i], true);
+                    else {
+                        fill.setShader(null);
+                        fill.setColor(0xFF1A2858);
+                        c.drawRoundRect(itemFilterBoxes[i], 10 * u, 10 * u, fill);
+                        stroke.setColor(0x60FFFFFF);
+                        stroke.setStrokeWidth(2 * u);
+                        c.drawRoundRect(itemFilterBoxes[i], 10 * u, 10 * u, stroke);
+                    }
+                    fitLabel(c, ITEM_FILTERS[i], itemFilterBoxes[i].centerX(), itemFilterBoxes[i].centerY() + 9 * u, 23 * u, bw - 10 * u,
+                            sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
+                }
+                inner.top += sh + 10 * u;
+            }
+            if (tacticalMode && !missList && view == V_MATERIA) {
+                float sh = (nar ? 62 : 52) * u, gap = 8 * u;
+                int totalBtns = MAT_SUBS.length + 1;
+                float bw = (inner.width() - gap * (totalBtns - 1)) / totalBtns;
+                for (int i = 0; i < MAT_SUBS.length; i++) {
+                    float bx = inner.left + i * (bw + gap);
+                    matSubBoxes[i].set(bx, inner.top, bx + bw, inner.top + sh);
+                    boolean sel = (i == matSub);
+                    if (sel) goldWindow(c, matSubBoxes[i], true);
+                    else {
+                        fill.setShader(null);
+                        fill.setColor(0xFF1A2858);
+                        c.drawRoundRect(matSubBoxes[i], 10 * u, 10 * u, fill);
+                        stroke.setColor(0x60FFFFFF);
+                        stroke.setStrokeWidth(2 * u);
+                        c.drawRoundRect(matSubBoxes[i], 10 * u, 10 * u, stroke);
+                    }
+                    fitLabel(c, MAT_SUBS[i], matSubBoxes[i].centerX(), matSubBoxes[i].centerY() + 9 * u, 24 * u, bw - 10 * u,
+                            sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
+                }
+                float ox = inner.left + MAT_SUBS.length * (bw + gap);
+                optBtnBox.set(ox, inner.top, inner.right, inner.top + sh);
+                boolean canOpt = "field".equals(mode) || "world".equals(mode);
+                fill.setShader(null);
+                fill.setColor(canOpt ? 0xFF144A34 : 0xFF222838);
+                c.drawRoundRect(optBtnBox, 10 * u, 10 * u, fill);
+                stroke.setColor(canOpt ? 0xFF7CE8A8 : 0x50FFFFFF);
+                stroke.setStrokeWidth(2.5f * u);
+                c.drawRoundRect(optBtnBox, 10 * u, 10 * u, stroke);
+                fitLabel(c, "Optimizar", optBtnBox.centerX(), optBtnBox.centerY() + 9 * u, 24 * u, optBtnBox.width() - 10 * u,
+                        canOpt ? 0xFFA8FFD0 : DIM, Paint.Align.CENTER);
+                inner.top += sh + 10 * u;
+            }
             c.save();
-            c.clipRect(panelBox.left + 4 * u, panelBox.top + 4 * u, panelBox.right - 4 * u, panelBox.bottom - 4 * u);
+            c.clipRect(panelBox.left + 4 * u, inner.top, panelBox.right - 4 * u, panelBox.bottom - 4 * u);
             float maxScroll = Math.max(0, contentH[view] - inner.height());
             scroll[view] = Math.max(0, Math.min(maxScroll, scroll[view]));
             float y0 = inner.top - scroll[view];
@@ -542,11 +692,16 @@ public class CompanionView extends View {
             if (missList) end = drawMissables(c, inner, y0, u, ms);
             else switch (view) {
             case V_ENEMIES: end = drawEnemies(c, inner, y0, u); break;
+            case V_GUIDE: end = drawGuidePanel(c, inner, y0, u); break;
             case V_MATERIA: end = drawMateria(c, inner, y0, u); break;
             case V_MAP: drawMap(c, inner, u); end = y0 + inner.height(); scroll[view] = 0; break;
             case V_KEYS: end = drawList(c, inner, y0, u, state.optJSONArray("keys"), false); break;
+            case V_STATUSES: end = drawStatusGuide(c, inner, y0, u); break;
             case V_EXTRAS: end = drawExtras(c, inner, y0, u); break;
-            default: end = drawList(c, inner, y0, u, state.optJSONArray("inv"), true); break;
+            default:
+                if (tacticalMode && itemFilter == 3) end = drawList(c, inner, y0, u, state.optJSONArray("keys"), false);
+                else end = drawList(c, inner, y0, u, state.optJSONArray("inv"), true);
+                break;
             }
             contentH[view] = end - y0;
             c.restore();
@@ -560,6 +715,8 @@ public class CompanionView extends View {
             }
         }
         drawDeck(c, W, u, pad, deckT, deckH, battle);
+        if (optPopupOpen) drawOptPopup(c, W, H, u);
+        else if (statusPopup != null) drawStatusPopup(c, W, H, u, statusPopup);
         if (flash != null && System.currentTimeMillis() < flashUntil) {
             float fy = deckT - 22 * u;
             float fw = measure(flash, 36 * u) + 40 * u;
@@ -572,7 +729,30 @@ public class CompanionView extends View {
     }
 
     private int resolveView(String mode) {
-        if (tab > 0) return tab;                       // TABS[i] is view i past Auto
+        if (tab > 0) {
+            if (tacticalMode) {
+                // TABS_ES: 0=Auto, 1=Guía, 2=Materias, 3=Mapa, 4=Objetos, 5=Estados, 6=Extras
+                switch (tab) {
+                case 1: return V_GUIDE;
+                case 2: return V_MATERIA;
+                case 3: return V_MAP;
+                case 4: return V_ITEMS;
+                case 5: return V_STATUSES;
+                case 6: return V_EXTRAS;
+                default: return V_ITEMS;
+                }
+            } else {
+                // TABS: 0=Auto, 1=Materia, 2=Map, 3=Items, 4=Key items, 5=Extras
+                switch (tab) {
+                case 1: return V_MATERIA;
+                case 2: return V_MAP;
+                case 3: return V_ITEMS;
+                case 4: return V_KEYS;
+                case 5: return V_EXTRAS;
+                default: return V_ITEMS;
+                }
+            }
+        }
         if ("battle".equals(mode)) return V_ENEMIES;
         if ("world".equals(mode)) return V_MAP;
         return V_ITEMS;
@@ -611,47 +791,51 @@ public class CompanionView extends View {
             }
         }
         String gil = grouped(state.optLong("gil")) + " G", time = clock(state.optLong("time"));
+        String timeLbl = tacticalMode ? "Tiempo" : "Time";
+        String gilLbl = tacticalMode ? "Guiles" : "Gil";
         if (nar) {                     // the location beside the book; time and gil below it
             String where = state.optString("loc");
             fitLabel(c, where.isEmpty() ? "-" : where, l + 24 * u, t + 56 * u, 40 * u, bookBox.left - l - 40 * u, WHITE, Paint.Align.LEFT);
             float y = t + h - 26 * u;
-            label(c, "Time", l0 + 24 * u, y, 24 * u, LABEL, Paint.Align.LEFT);
-            label(c, time, l0 + 24 * u + measure("Time ", 24 * u), y, 34 * u, WHITE, Paint.Align.LEFT);
+            label(c, timeLbl, l0 + 24 * u, y, 24 * u, LABEL, Paint.Align.LEFT);
+            label(c, time, l0 + 24 * u + measure(timeLbl + " ", 24 * u), y, 34 * u, WHITE, Paint.Align.LEFT);
             label(c, gil, r0 - 24 * u, y, 34 * u, GOLD, Paint.Align.RIGHT);
-            label(c, "Gil", r0 - 24 * u - measure(gil + " ", 34 * u), y, 24 * u, LABEL, Paint.Align.RIGHT);
+            label(c, gilLbl, r0 - 24 * u - measure(gil + " ", 34 * u), y, 24 * u, LABEL, Paint.Align.RIGHT);
             return;
         }
-        float gx = bookBox.left - 34 * u, gw = Math.max(measure(gil, 36 * u), measure("Gil", 24 * u));
-        label(c, "Gil", gx - gw, t + 36 * u, 24 * u, LABEL, Paint.Align.LEFT);
+        float gx = bookBox.left - 34 * u, gw = Math.max(measure(gil, 36 * u), measure(gilLbl, 24 * u));
+        label(c, gilLbl, gx - gw, t + 36 * u, 24 * u, LABEL, Paint.Align.LEFT);
         label(c, gil, gx - gw, t + 76 * u, 36 * u, GOLD, Paint.Align.LEFT);
-        float tx = gx - gw - 34 * u, tw = measure(time, 36 * u);
-        label(c, "Time", tx - tw, t + 36 * u, 24 * u, LABEL, Paint.Align.LEFT);
+        float tx = gx - gw - 34 * u, tw = Math.max(measure(time, 36 * u), measure(timeLbl, 24 * u));
+        label(c, timeLbl, tx - tw, t + 36 * u, 24 * u, LABEL, Paint.Align.LEFT);
         label(c, time, tx - tw, t + 76 * u, 36 * u, WHITE, Paint.Align.LEFT);
         String where = state.optString("loc");
         fitLabel(c, where.isEmpty() ? "-" : where, l + 24 * u, t + h / 2 + 15 * u, 44 * u, tx - tw - l - 50 * u, WHITE, Paint.Align.LEFT);
     }
 
     private void drawTabs(Canvas c, float l, float t, float rr, float b, float u) {
+        String[] tabs = activeTabs();
+        for (RectF tb : tabBoxes) tb.setEmpty();
         float gap = 10 * u, small = 70 * u;
-        int rows = narrow() ? 2 : 1, first = rows == 1 ? TABS.length + 1 : 4;   // narrow: 4 tabs, then the rest and «
+        int rows = narrow() ? 2 : 1, first = rows == 1 ? tabs.length + 1 : 4;   // narrow: 4 tabs, then the rest and «
         float rowH = (b - t - gap * (rows - 1)) / rows;
-        for (int i = 0; i <= TABS.length; i++) {
-            int row = i < first ? 0 : 1, from = row == 0 ? 0 : first, to = row == 0 ? first : TABS.length + 1;
-            boolean last = to == TABS.length + 1;       // the row with « at its end
+        for (int i = 0; i <= tabs.length; i++) {
+            int row = i < first ? 0 : 1, from = row == 0 ? 0 : first, to = row == 0 ? first : tabs.length + 1;
+            boolean last = to == tabs.length + 1;       // the row with « at its end
             int n = to - from - (last ? 1 : 0);
             float w = (rr - l - (last ? small + gap * n : gap * (n - 1))) / n;
-            float x0 = l + (i - from) * (w + gap), x1 = i < TABS.length ? x0 + w : rr, y0 = t + row * (rowH + gap);
+            float x0 = l + (i - from) * (w + gap), x1 = i < tabs.length ? x0 + w : rr, y0 = t + row * (rowH + gap);
             RectF box = tabBoxes[i];
             box.set(x0, y0, x1, y0 + rowH);
-            boolean sel = i < TABS.length && i == tab;
+            boolean sel = i < tabs.length && i == tab;
             if (sel) goldWindow(c, box, true);
             else window(c, box.left, box.top, box.right, box.bottom);
             if (i == pressedTab) {
                 fill.setColor(0x40FFFFFF);
                 c.drawRoundRect(box, 14 * u, 14 * u, fill);
             }
-            String s = i < TABS.length ? TABS[i] : (wide ? "»" : "«");
-            fitLabel(c, s, box.centerX(), box.centerY() + 11 * u, 31 * u, box.width() - 16 * u, sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
+            String s = i < tabs.length ? tabs[i] : (wide ? "»" : "«");
+            fitLabel(c, s, box.centerX(), box.centerY() + 11 * u, 30 * u, box.width() - 14 * u, sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
         }
     }
 
@@ -697,34 +881,115 @@ public class CompanionView extends View {
             stroke.setStrokeWidth(3 * u);
             c.drawRoundRect(r, 8 * u, 8 * u, stroke);
             float x = px + ps + 18 * u, xr = rr - 18 * u;
-            label(c, "Lv " + m.optInt("lv"), xr, ct + 52 * u, 26 * u, LABEL, Paint.Align.RIGHT);
-            fitLabel(c, name, x, ct + 52 * u, 36 * u, xr - x - measure("Lv 99", 26 * u) - 12 * u, WHITE, Paint.Align.LEFT);
-            int hp = m.optInt("hp"), mhp = Math.max(1, m.optInt("mhp"));
+            String lvText = (tacticalMode ? "Nv " : "Lv ") + m.optInt("lv");
+            label(c, lvText, xr, ct + 48 * u, 25 * u, LABEL, Paint.Align.RIGHT);
+            float rightUsed = measure(lvText, 25 * u) + 10 * u;
+            JSONArray bloot = state.optJSONArray("bloot");
+            int battleExp = bloot != null ? bloot.optInt(0) : 0;
+            int expn = m.optInt("expn", 0);
+            int curHp = m.optInt("hp");
+            if (tacticalMode && battle && battleExp > 0 && expn > 0 && battleExp >= expn && curHp > 0) {
+                String lvlUp = "¡NIVEL+!";
+                float lw2 = measure(lvlUp, 19 * u) + 14 * u;
+                float lbx = xr - rightUsed - lw2;
+                r.set(lbx, ct + 24 * u, lbx + lw2, ct + 50 * u);
+                fill.setShader(null);
+                fill.setColor(0xFF144A34);
+                c.drawRoundRect(r, 8 * u, 8 * u, fill);
+                stroke.setColor(0xFF7CE8A8);
+                stroke.setStrokeWidth(1.5f * u);
+                c.drawRoundRect(r, 8 * u, 8 * u, stroke);
+                label(c, lvlUp, r.centerX(), ct + 43 * u, 19 * u, 0xFFA8FFD0, Paint.Align.CENTER);
+                rightUsed += lw2 + 6 * u;
+            }
+            if (tacticalMode && m.optInt("back", 0) == 1) {
+                String rowBadge = "ATRÁS";
+                float rw = measure(rowBadge, 19 * u) + 14 * u;
+                float rbx = xr - rightUsed - rw;
+                r.set(rbx, ct + 24 * u, rbx + rw, ct + 50 * u);
+                fill.setShader(null);
+                fill.setColor(0xFF4A3A14);
+                c.drawRoundRect(r, 8 * u, 8 * u, fill);
+                stroke.setColor(0xFFFFD060);
+                stroke.setStrokeWidth(1.5f * u);
+                c.drawRoundRect(r, 8 * u, 8 * u, stroke);
+                label(c, rowBadge, r.centerX(), ct + 43 * u, 19 * u, 0xFFFFE08A, Paint.Align.CENTER);
+                rightUsed += rw + 6 * u;
+            }
+            fitLabel(c, name, x, ct + 48 * u, 34 * u, xr - x - rightUsed - 8 * u, WHITE, Paint.Align.LEFT);
+            List<String> pStatuses = tacticalMode ? strings(m.optJSONArray("status")) : java.util.Collections.emptyList();
+            List<String> pDefs = new ArrayList<>();
+            if (tacticalMode && battle) {
+                for (String d : strings(m.optJSONArray("defabs"))) pDefs.add("Abs:" + StatusGuide.elementEs(d));
+                for (String d : strings(m.optJSONArray("defnull"))) pDefs.add("Anu:" + StatusGuide.elementEs(d));
+                for (String d : strings(m.optJSONArray("defst"))) {
+                    pDefs.add("Ribbon".equals(d) ? "Cinta" : "Inm:" + StatusGuide.statusNameEs(d));
+                }
+            }
+            boolean hasBottomChips = !pStatuses.isEmpty() || !pDefs.isEmpty();
+            int hp = curHp, mhp = Math.max(1, m.optInt("mhp"));
             double hf = (double) hp / mhp;
-            float lw = 58 * u, bx = x + lw, bw = xr - bx - 96 * u, rowH = Math.min(42 * u, (cb - ct - 80 * u) / 3f);
-            float y = ct + 66 * u + rowH * 0.75f;
-            label(c, "HP", x, y, 24 * u, LABEL, Paint.Align.LEFT);
-            bar(c, bx, y - 14 * u, bw, 12 * u, hf, hf <= 0.25 ? 0xFFE0B020 : 0xFF5EC8F0, hf <= 0.25 ? 0xFFF0D060 : 0xFF2F6FD8);
-            label(c, String.valueOf(hp), xr, y, 26 * u, hf <= 0.25 ? LOW : WHITE, Paint.Align.RIGHT);
+            float stSpace = hasBottomChips ? 38 * u : 0;
+            float lw = 58 * u, bx = x + lw, bw = xr - bx - 98 * u;
+            float rowH = Math.min(hasBottomChips ? 34 * u : 42 * u, (cb - ct - 68 * u - stSpace) / 3f);
+            float y = ct + 58 * u + rowH * 0.72f;
+            label(c, tacticalMode ? "PG" : "HP", x, y, 23 * u, LABEL, Paint.Align.LEFT);
+            bar(c, bx, y - 13 * u, bw, 11 * u, hf, hf <= 0.25 ? 0xFFE0B020 : 0xFF5EC8F0, hf <= 0.25 ? 0xFFF0D060 : 0xFF2F6FD8);
+            label(c, String.valueOf(hp), xr, y, 25 * u, hf <= 0.25 ? LOW : WHITE, Paint.Align.RIGHT);
             y += rowH;
             int atb = m.optInt("atb", -1);
+            int mp = m.optInt("mp"), mmp = Math.max(1, m.optInt("mmp"));
             if (battle && atb >= 0) {
                 boolean ready = atb >= 65000;
-                label(c, "ATB", x, y, 24 * u, LABEL, Paint.Align.LEFT);
-                bar(c, bx, y - 14 * u, bw, 12 * u, atb / 65535.0, 0xFFF0E070, 0xFFC09020);
-                if (ready) label(c, "READY", xr, y, 24 * u, GOLD, Paint.Align.RIGHT);
+                label(c, tacticalMode ? "BTC" : "ATB", x, y, 23 * u, LABEL, Paint.Align.LEFT);
+                bar(c, bx, y - 13 * u, bw, 11 * u, atb / 65535.0, 0xFFF0E070, 0xFFC09020);
+                if (ready) label(c, tacticalMode ? "LISTO" : "READY", xr, y, 23 * u, GOLD, Paint.Align.RIGHT);
+                else if (tacticalMode) label(c, "PM " + mp, xr, y, 22 * u, 0xFF8CE89C, Paint.Align.RIGHT);
             } else {
-                int mp = m.optInt("mp"), mmp = Math.max(1, m.optInt("mmp"));
-                label(c, "MP", x, y, 24 * u, LABEL, Paint.Align.LEFT);
-                bar(c, bx, y - 14 * u, bw, 12 * u, (double) mp / mmp, 0xFF7CE07C, 0xFF2E9E4E);
-                label(c, String.valueOf(mp), xr, y, 26 * u, WHITE, Paint.Align.RIGHT);
+                label(c, tacticalMode ? "PM" : "MP", x, y, 23 * u, LABEL, Paint.Align.LEFT);
+                bar(c, bx, y - 13 * u, bw, 11 * u, (double) mp / mmp, 0xFF7CE07C, 0xFF2E9E4E);
+                label(c, String.valueOf(mp), xr, y, 25 * u, WHITE, Paint.Align.RIGHT);
             }
             y += rowH;
-            if (y < cb - 8 * u) {
+            if (y < cb - (hasBottomChips ? 38 * u : 8 * u)) {
                 int lim = m.optInt("limit");
-                label(c, "LMT", x, y, 24 * u, LABEL, Paint.Align.LEFT);
-                bar(c, bx, y - 14 * u, bw, 12 * u, lim / 255.0, 0xFFF07FB0, 0xFFC0306E);
-                label(c, lim >= 255 ? "LIMIT" : "Lv " + m.optInt("limlv"), xr, y, 24 * u, lim >= 255 ? 0xFFFF90C8 : DIM, Paint.Align.RIGHT);
+                label(c, "LMT", x, y, 23 * u, LABEL, Paint.Align.LEFT);
+                bar(c, bx, y - 13 * u, bw, 11 * u, lim / 255.0, 0xFFF07FB0, 0xFFC0306E);
+                String ltxt = lim >= 255 ? (tacticalMode ? "LÍMITE" : "LIMIT") : (tacticalMode ? "Nv " : "Lv ") + m.optInt("limlv");
+                label(c, ltxt, xr, y, 23 * u, lim >= 255 ? 0xFFFF90C8 : DIM, Paint.Align.RIGHT);
+            }
+            if (hasBottomChips) {
+                float cx = x, cy = cb - 36 * u, ch = 28 * u, csize = 19 * u;
+                for (String sk : pStatuses) {
+                    String sname = StatusGuide.statusNameEs(sk);
+                    boolean pos = StatusGuide.isPositive(sk);
+                    float cw = measure(sname, csize) + 16 * u;
+                    if (cx + cw > xr + 2 * u) break;
+                    RectF box = new RectF(cx, cy, cx + cw, cy + ch);
+                    fill.setShader(null);
+                    fill.setColor(pos ? 0xFF0E4A50 : 0xFF6A1E1E);
+                    c.drawRoundRect(box, 14 * u, 14 * u, fill);
+                    int tc = pos ? 0xFF8AF0F0 : 0xFFFFD080;
+                    stroke.setColor(tc & 0x90FFFFFF);
+                    stroke.setStrokeWidth(1.5f * u);
+                    c.drawRoundRect(box, 14 * u, 14 * u, stroke);
+                    label(c, sname, box.centerX(), cy + 20 * u, csize, tc, Paint.Align.CENTER);
+                    statusChipHits.add(new StatusChipHit(box, sk));
+                    cx += cw + 5 * u;
+                }
+                for (String df : pDefs) {
+                    float cw = measure(df, csize) + 14 * u;
+                    if (cx + cw > xr + 2 * u) break;
+                    RectF box = new RectF(cx, cy, cx + cw, cy + ch);
+                    fill.setShader(null);
+                    fill.setColor(0xFF1A3058);
+                    c.drawRoundRect(box, 14 * u, 14 * u, fill);
+                    stroke.setColor(0x8090C8FF);
+                    stroke.setStrokeWidth(1.5f * u);
+                    c.drawRoundRect(box, 14 * u, 14 * u, stroke);
+                    label(c, df, box.centerX(), cy + 20 * u, csize, 0xFFA8D8FF, Paint.Align.CENTER);
+                    cx += cw + 5 * u;
+                }
             }
         }
     }
@@ -782,12 +1047,59 @@ public class CompanionView extends View {
         return y + h + 2 * u;
     }
 
+    private List<String> translateElements(List<String> raw) {
+        if (!tacticalMode) return raw;
+        List<String> out = new ArrayList<>(raw.size());
+        for (String s : raw) out.add(StatusGuide.elementEs(s));
+        return out;
+    }
+
+    /** Status chips with clickable hitboxes for the Spanish Status Guide tooltip. */
+    private float statusChipRow(Canvas c, RectF in, float y, float u, String name, List<String> keys,
+                                boolean colorByPolarity, int defaultFill, int defaultText) {
+        float rowH = 54 * u, size = 26 * u, chipPad = 14 * u, gap = 10 * u;
+        float labelW = measure(name, 30 * u) + 26 * u;
+        label(c, name, in.left, y + 37 * u, 30 * u, LABEL, Paint.Align.LEFT);
+        if (keys.isEmpty()) {
+            label(c, "-", in.right, y + 37 * u, 30 * u, DIM, Paint.Align.RIGHT);
+            divider(c, in, y + rowH, u);
+            return y + rowH + 2 * u;
+        }
+        float x = in.right, line = 0, minX = in.left + labelW;
+        for (String k : keys) {
+            String disp = tacticalMode ? StatusGuide.statusNameEs(k) : k;
+            float w = measure(disp, size) + 2 * chipPad;
+            if (x - w < minX && x < in.right) { line++; x = in.right; }
+            float cy = y + 8 * u + line * (rowH - 6 * u);
+            RectF box = new RectF(x - w, cy, x, cy + 40 * u);
+            boolean pos = colorByPolarity && StatusGuide.isPositive(k);
+            int bg = colorByPolarity ? (pos ? 0xFF0E4A50 : 0xFF5A2A0A) : defaultFill;
+            int fg = colorByPolarity ? (pos ? 0xFF8AF0F0 : 0xFFFFE080) : defaultText;
+            fill.setShader(null);
+            fill.setColor(bg);
+            c.drawRoundRect(box, 20 * u, 20 * u, fill);
+            stroke.setColor(fg & 0x90FFFFFF);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(box, 20 * u, 20 * u, stroke);
+            label(c, disp, box.centerX(), cy + 29 * u, size, fg, Paint.Align.CENTER);
+            if (tacticalMode && box.bottom > panelBox.top && box.top < panelBox.bottom) {
+                statusChipHits.add(new StatusChipHit(box, k));
+            }
+            x -= w + gap;
+        }
+        float h = rowH + line * (rowH - 6 * u);
+        divider(c, in, y + h, u);
+        return y + h + 2 * u;
+    }
+
     /** Battle: each kind of enemy once (HP of each), then what Sense would tell about it. */
     private float drawEnemies(Canvas c, RectF in, float y, float u) {
         JSONArray en = state.optJSONArray("enemies");
         if (en == null || en.length() == 0) {
-            label(c, "battle".equals(state.optString("mode")) ? "No enemies left" : "Enemy details show here in battle",
-                  in.centerX(), in.top + 70 * u, 32 * u, DIM, Paint.Align.CENTER);
+            String empty = "battle".equals(state.optString("mode"))
+                    ? (tacticalMode ? "No quedan enemigos" : "No enemies left")
+                    : (tacticalMode ? "Los detalles de enemigos aparecen en combate" : "Enemy details show here in battle");
+            label(c, empty, in.centerX(), in.top + 70 * u, 30 * u, DIM, Paint.Align.CENTER);
             return y + 100 * u;
         }
         Map<String, List<JSONObject>> kinds = new LinkedHashMap<>();
@@ -800,6 +1112,52 @@ public class CompanionView extends View {
             if (l == null) kinds.put(k, l = new ArrayList<>());
             l.add(e);
         }
+        if (tacticalMode) {
+            // Live Battle Loot summary (EXP / AP / Gil)
+            JSONArray bloot = state.optJSONArray("bloot");
+            if (bloot != null && (bloot.optInt(0) > 0 || bloot.optInt(1) > 0 || bloot.optInt(2) > 0)) {
+                RectF lb = new RectF(in.left, y + 4 * u, in.right, y + 48 * u);
+                fill.setShader(null);
+                fill.setColor(0xFF14244C);
+                c.drawRoundRect(lb, 10 * u, 10 * u, fill);
+                stroke.setColor(0x608FB4E8);
+                stroke.setStrokeWidth(1.5f * u);
+                c.drawRoundRect(lb, 10 * u, 10 * u, stroke);
+                String lt = "Botín: +" + grouped(bloot.optLong(0)) + " EXP  ·  +" + grouped(bloot.optLong(1))
+                        + " AP  ·  +" + grouped(bloot.optLong(2)) + " G";
+                fitLabel(c, lt, lb.centerX(), lb.centerY() + 9 * u, 24 * u, lb.width() - 20 * u, 0xFFB8E0FF, Paint.Align.CENTER);
+                y += 56 * u;
+            }
+            // Live Enemy Skill learnable alert!
+            int esMask = state.optInt("eskill", 0);
+            int esEq = state.optInt("eskill_eq", -1);
+            List<String> esAlerts = new ArrayList<>();
+            for (String enemyName : kinds.keySet()) {
+                for (EnemySkillGuide.Skill sk : EnemySkillGuide.unlearnedFromEnemy(enemyName, esMask)) {
+                    String note = sk.name + " (" + enemyName + (sk.manip ? " · Manipular" : "") + ")";
+                    if (!esAlerts.contains(note)) esAlerts.add(note);
+                }
+            }
+            if (!esAlerts.isEmpty()) {
+                String txt = "¡Hab. Enemiga!: " + android.text.TextUtils.join(" | ", esAlerts)
+                        + (esEq < 0 ? "  [Equipa Hab. Enemiga]" : "");
+                List<String> alines = wrap(txt, 23 * u, in.width() - 28 * u);
+                float ah = 18 * u + alines.size() * 30 * u;
+                RectF ab = new RectF(in.left, y + 2 * u, in.right, y + 2 * u + ah);
+                fill.setShader(null);
+                fill.setColor(0xFF4A3808);
+                c.drawRoundRect(ab, 10 * u, 10 * u, fill);
+                stroke.setColor(0xFFFFD24A);
+                stroke.setStrokeWidth(2.5f * u);
+                c.drawRoundRect(ab, 10 * u, 10 * u, stroke);
+                float ay = ab.top + 28 * u;
+                for (String al : alines) {
+                    label(c, al, ab.left + 14 * u, ay, 23 * u, 0xFFFFE880, Paint.Align.LEFT);
+                    ay += 30 * u;
+                }
+                y += ah + 10 * u;
+            }
+        }
         boolean firstKind = true;
         for (Map.Entry<String, List<JSONObject>> k : kinds.entrySet()) {
             JSONObject e = k.getValue().get(0);
@@ -807,7 +1165,7 @@ public class CompanionView extends View {
             firstKind = false;
             float nameW = measure(k.getKey(), 38 * u);
             label(c, k.getKey(), in.left, y + 42 * u, 38 * u, WHITE, Paint.Align.LEFT);
-            label(c, "Lv " + e.optInt("lv"), in.left + nameW + 14 * u, y + 42 * u, 30 * u, LABEL, Paint.Align.LEFT);
+            label(c, (tacticalMode ? "Nv " : "Lv ") + e.optInt("lv"), in.left + nameW + 14 * u, y + 42 * u, 30 * u, LABEL, Paint.Align.LEFT);
             boolean many = k.getValue().size() > 1;
             if (many) y += 56 * u;
             int nth = 0;
@@ -819,34 +1177,127 @@ public class CompanionView extends View {
                     label(c, hpText, in.right, y + 30 * u, 28 * u, hp > 0 ? WHITE : DIM, Paint.Align.RIGHT);
                     bar(c, in.left + 40 * u, y + 18 * u, in.width() - 40 * u - measure("99,999 / 99,999", 28 * u) - 20 * u, 14 * u,
                         (double) hp / mhp, 0xFF60D070, 0xFF9AE88A);
-                    y += 46 * u;
+                    y += 42 * u;
+                    if (tacticalMode) {
+                        List<String> ost = strings(one.optJSONArray("status"));
+                        if (!ost.isEmpty()) {
+                            float cx = in.left + 40 * u, ch = 30 * u, csz = 21 * u;
+                            for (String sk : ost) {
+                                String sn = StatusGuide.statusNameEs(sk);
+                                boolean pos = StatusGuide.isPositive(sk);
+                                float cw = measure(sn, csz) + 18 * u;
+                                if (cx + cw > in.right) break;
+                                RectF box = new RectF(cx, y, cx + cw, y + ch);
+                                fill.setShader(null);
+                                fill.setColor(pos ? 0xFF0E4A50 : 0xFF5A2A0A);
+                                c.drawRoundRect(box, 15 * u, 15 * u, fill);
+                                int fg = pos ? 0xFF8AF0F0 : 0xFFFFE080;
+                                stroke.setColor(fg & 0x90FFFFFF);
+                                stroke.setStrokeWidth(1.5f * u);
+                                c.drawRoundRect(box, 15 * u, 15 * u, stroke);
+                                label(c, sn, box.centerX(), y + 22 * u, csz, fg, Paint.Align.CENTER);
+                                if (box.bottom > panelBox.top && box.top < panelBox.bottom) statusChipHits.add(new StatusChipHit(box, sk));
+                                cx += cw + 6 * u;
+                            }
+                            y += 38 * u;
+                        }
+                    }
                 } else {
                     label(c, hpText, in.right, y + 42 * u, 34 * u, WHITE, Paint.Align.RIGHT);
                     bar(c, in.left, y + 60 * u, in.width(), 18 * u, (double) hp / mhp, 0xFF60D070, 0xFF9AE88A);
                     y += 92 * u;
                 }
             }
-            y = chipRow(c, in, y, u, "Weak", strings(e.optJSONArray("weak")), 0xFF6A1E1E, 0xFFFF9A8A, true);
-            List<String> abs = strings(e.optJSONArray("absorb"));
-            if (!abs.isEmpty()) y = chipRow(c, in, y, u, "Absorbs", abs, 0xFF0E4A50, 0xFF8AF0F0, true);
-            List<String> vd = strings(e.optJSONArray("void"));
-            if (!vd.isEmpty()) y = chipRow(c, in, y, u, "Void", vd, 0xFF2A2E3E, 0xFFD0D4E0, true);
-            List<String> hv = strings(e.optJSONArray("half"));
-            if (!hv.isEmpty()) y = chipRow(c, in, y, u, "Halves", hv, 0xFF1E3060, 0xFFA8C4FF, true);
-            y = chipRow(c, in, y, u, "Steal", strings(e.optJSONArray("steal")), 0, GOLD, false);
-            y = chipRow(c, in, y, u, "Drops", strings(e.optJSONArray("drop")), 0, WHITE, false);
+            y = chipRow(c, in, y, u, tacticalMode ? "Débil" : "Weak", translateElements(strings(e.optJSONArray("weak"))), 0xFF6A1E1E, 0xFFFF9A8A, true);
+            List<String> abs = translateElements(strings(e.optJSONArray("absorb")));
+            if (!abs.isEmpty()) y = chipRow(c, in, y, u, tacticalMode ? "Absorbe" : "Absorbs", abs, 0xFF0E4A50, 0xFF8AF0F0, true);
+            List<String> vd = translateElements(strings(e.optJSONArray("void")));
+            if (!vd.isEmpty()) y = chipRow(c, in, y, u, tacticalMode ? "Anula" : "Void", vd, 0xFF2A2E3E, 0xFFD0D4E0, true);
+            List<String> hv = translateElements(strings(e.optJSONArray("half")));
+            if (!hv.isEmpty()) y = chipRow(c, in, y, u, tacticalMode ? "Mitad" : "Halves", hv, 0xFF1E3060, 0xFFA8C4FF, true);
+            List<String> stealList = strings(e.optJSONArray("steal"));
+            boolean rareSteal = false;
+            if (tacticalMode) {
+                List<String> marked = new ArrayList<>(stealList.size());
+                for (String s : stealList) {
+                    if (EnemySkillGuide.isRareLoot(s)) { marked.add("★ " + s); rareSteal = true; }
+                    else marked.add(s);
+                }
+                stealList = marked;
+            }
+            y = chipRow(c, in, y, u, tacticalMode ? (rareSteal ? "★ Robar" : "Robar") : "Steal",
+                    stealList, rareSteal ? 0xFF5A4208 : 0, rareSteal ? 0xFFFFE860 : GOLD, rareSteal);
+            y = chipRow(c, in, y, u, tacticalMode ? "Botín" : "Drops", strings(e.optJSONArray("drop")), 0, WHITE, false);
             String morph = e.optString("morph");
-            if (!morph.isEmpty()) y = chipRow(c, in, y, u, "Morph", java.util.Collections.singletonList(morph), 0, 0xFFE0B0FF, false);
+            if (!morph.isEmpty()) {
+                boolean rareMorph = tacticalMode && EnemySkillGuide.isRareLoot(morph);
+                y = chipRow(c, in, y, u, tacticalMode ? (rareMorph ? "★ Morfo" : "Morfo") : "Morph",
+                        java.util.Collections.singletonList(rareMorph ? "★ " + morph : morph),
+                        rareMorph ? 0xFF42185A : 0, rareMorph ? 0xFFF0C0FF : 0xFFE0B0FF, rareMorph);
+            }
             List<String> imm = strings(e.optJSONArray("immune"));
-            if (!imm.isEmpty()) y = chipRow(c, in, y, u, "Immune", imm, 0xFF2A2E3E, 0xFFC0C4D0, true);
-            List<String> st = strings(e.optJSONArray("status"));
-            if (!st.isEmpty()) y = chipRow(c, in, y, u, "Status", st, 0xFF4A3A0A, 0xFFFFE080, true);
+            if (!imm.isEmpty()) y = statusChipRow(c, in, y, u, tacticalMode ? "Inmune" : "Immune", imm, false, 0xFF2A2E3E, 0xFFC0C4D0);
+            if (!many || !tacticalMode) {
+                List<String> st = strings(e.optJSONArray("status"));
+                if (!st.isEmpty()) y = statusChipRow(c, in, y, u, tacticalMode ? "Estados" : "Status", st, tacticalMode, 0xFF4A3A0A, 0xFFFFE080);
+            }
+        }
+        if (tacticalMode) {
+            y += 10 * u;
+            label(c, "Toca cualquier estado para ver su efecto y cura", in.centerX(), y + 26 * u, 22 * u, DIM, Paint.Align.CENTER);
+            y += 38 * u;
         }
         return y + 10 * u;
     }
 
-    /** Equipped materia per party member: AP toward the next level, gold when mastered. */
+    /** Draw a list of MateriaCombos.ComboItem cards. */
+    private float drawComboCards(Canvas c, RectF in, float y, float u, List<MateriaCombos.ComboItem> items, String emptyMsg) {
+        if (items.isEmpty()) {
+            for (String line : wrap(emptyMsg, 27 * u, in.width() - 20 * u)) {
+                label(c, line, in.centerX(), y + 48 * u, 27 * u, DIM, Paint.Align.CENTER);
+                y += 38 * u;
+            }
+            return y + 40 * u;
+        }
+        for (MateriaCombos.ComboItem ci : items) {
+            List<String> dlines = wrap(ci.detail, 24 * u, in.width() - 28 * u);
+            float cardH = 54 * u + dlines.size() * 32 * u + 12 * u;
+            RectF box = new RectF(in.left, y + 4 * u, in.right, y + 4 * u + cardH);
+            fill.setShader(null);
+            fill.setColor(0x38102050);
+            c.drawRoundRect(box, 12 * u, 12 * u, fill);
+            stroke.setColor(ci.badgeColor & 0x80FFFFFF);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(box, 12 * u, 12 * u, stroke);
+            float bw = measure(ci.badge, 21 * u) + 18 * u;
+            RectF bg = new RectF(box.right - 12 * u - bw, box.top + 10 * u, box.right - 12 * u, box.top + 38 * u);
+            fill.setColor(0xFF182448);
+            c.drawRoundRect(bg, 10 * u, 10 * u, fill);
+            label(c, ci.badge, bg.centerX(), bg.top + 21 * u, 21 * u, ci.badgeColor, Paint.Align.CENTER);
+            fitLabel(c, ci.title, box.left + 14 * u, box.top + 36 * u, 28 * u, bg.left - box.left - 24 * u, WHITE, Paint.Align.LEFT);
+            float dy = box.top + 70 * u;
+            for (String dl : dlines) {
+                label(c, dl, box.left + 14 * u, dy, 24 * u, LIGHT, Paint.Align.LEFT);
+                dy += 32 * u;
+            }
+            y += cardH + 12 * u;
+        }
+        return y + 10 * u;
+    }
+
+    /** Equipped materia per party member, or Materia Combos in Tactical Mode. */
     private float drawMateria(Canvas c, RectF in, float y, float u) {
+        if (tacticalMode && matSub == 1) {
+            return drawComboCards(c, in, y, u, MateriaCombos.activeCombos(state.optJSONArray("party")),
+                    "No hay combinaciones activas ahora mismo. Enlaza una materia de apoyo (azul) con otra compatible en ranuras unidas.");
+        }
+        if (tacticalMode && matSub == 2) {
+            return drawComboCards(c, in, y, u, MateriaCombos.possibleCombos(state.optJSONArray("omat")),
+                    "Todavía no tienes materias de apoyo (azules) con parejas compatibles en tu inventario.");
+        }
+        if (tacticalMode && matSub == 3) {
+            return drawComboCards(c, in, y, u, java.util.Arrays.asList(MateriaCombos.CLASSIC_GUIDE), "");
+        }
         JSONArray party = state.optJSONArray("party");
         for (int i = 0; party != null && i < party.length(); i++) {
             JSONObject m = party.optJSONObject(i);
@@ -861,10 +1312,11 @@ public class CompanionView extends View {
             y += 54 * u;
             JSONArray mats = m.optJSONArray("mat");
             if (mats == null || mats.length() == 0) {
-                label(c, "No materia", in.left, y + 34 * u, 28 * u, DIM, Paint.Align.LEFT);
+                label(c, tacticalMode ? "Sin materia" : "No materia", in.left, y + 34 * u, 28 * u, DIM, Paint.Align.LEFT);
                 y += 50 * u;
                 continue;
             }
+            int wlink = m.optInt("wlink", 0), alink = m.optInt("alink", 0);
             for (int k = 0; k < mats.length(); k++) {
                 JSONObject t = mats.optJSONObject(k);
                 if (t == null) continue;
@@ -872,12 +1324,19 @@ public class CompanionView extends View {
                 String right;
                 int rc = WHITE;
                 double frac;
-                if (nx == -1) { right = "mastered"; rc = GOLD; frac = 1; }
+                if (nx == -1) { right = tacticalMode ? "Maestra" : "mastered"; rc = GOLD; frac = 1; }
                 else if (nx < 0) { right = "-"; rc = DIM; frac = 0; }
                 else { right = grouped(ap) + " / " + grouped(nx) + " AP"; frac = (double) ap / Math.max(1, nx); }
-                String lv = t.optInt("lvs") > 1 ? "  Lv " + t.optInt("lv") : "";
+                int slot = t.optInt("s", -1);
+                boolean linked = false;
+                if (tacticalMode && slot >= 0 && slot < 16) {
+                    int pair = (slot % 8) / 2;
+                    linked = (((slot >= 8 ? alink : wlink) >> pair) & 1) != 0;
+                }
+                String lv = t.optInt("lvs") > 1 ? (tacticalMode ? "  Nv " : "  Lv ") + t.optInt("lv") : "";
+                String prefix = linked ? "◊ " : "";
                 float rw = measure(right, 28 * u);
-                fitLabel(c, t.optString("n") + lv, in.left, y + 32 * u, 30 * u, in.width() - rw - 20 * u, WHITE, Paint.Align.LEFT);
+                fitLabel(c, prefix + t.optString("n") + lv, in.left, y + 32 * u, 30 * u, in.width() - rw - 20 * u, linked ? 0xFFCCF0FF : WHITE, Paint.Align.LEFT);
                 label(c, right, in.right, y + 32 * u, 28 * u, rc, Paint.Align.RIGHT);
                 if (nx == -1) bar(c, in.left, y + 44 * u, in.width(), 9 * u, 1, 0xFFC09020, 0xFFF5D86A);
                 else bar(c, in.left, y + 44 * u, in.width(), 9 * u, frac, 0xFF2F6FD8, 0xFF7FC8FF);
@@ -887,12 +1346,83 @@ public class CompanionView extends View {
         return y + 10 * u;
     }
 
-    /** Items (with counts) or key items, in two columns. */
+    /** Items (with counts & descriptions in Tactical Mode) or key items. */
     private float drawList(Canvas c, RectF in, float y, float u, JSONArray a, boolean counts) {
         int n = a == null ? 0 : a.length();
         if (n == 0) {
-            label(c, counts ? "No items" : "No key items", in.centerX(), in.top + 70 * u, 32 * u, DIM, Paint.Align.CENTER);
+            String empty = counts ? (tacticalMode ? "Sin objetos" : "No items")
+                                  : (tacticalMode ? "Sin objetos clave" : "No key items");
+            label(c, empty, in.centerX(), in.top + 70 * u, 32 * u, DIM, Paint.Align.CENTER);
             return y + 100 * u;
+        }
+        if (tacticalMode) {
+            JSONArray src = a;
+            if (counts && (itemFilter == 1 || itemFilter == 2)) {
+                JSONArray filtered = new JSONArray();
+                int wantType = itemFilter == 1 ? 0 : 1;
+                for (int i = 0; i < n; i++) {
+                    JSONArray it = a.optJSONArray(i);
+                    if (it != null && it.optInt(2) == wantType) filtered.put(it);
+                }
+                src = filtered;
+                n = src.length();
+                if (n == 0) {
+                    label(c, itemFilter == 1 ? "Sin consumibles" : "Sin equipo en inventario",
+                          in.centerX(), in.top + 70 * u, 30 * u, DIM, Paint.Align.CENTER);
+                    return y + 100 * u;
+                }
+            }
+            JSONArray kdesc = counts ? null : state.optJSONArray("kdesc");
+            int cols = in.width() > 720 * u ? 2 : 1;
+            float gap = 28 * u, cw = (in.width() - gap * (cols - 1)) / cols;
+            float nameSz = 28 * u, descSz = 22 * u, descLh = 28 * u;
+            for (int i = 0; i < n; i += cols) {
+                float rowH = 0;
+                int countInRow = Math.min(cols, n - i);
+                String[] names = new String[countInRow];
+                int[] qtys = new int[countInRow];
+                int[] colors = new int[countInRow];
+                List<String>[] dlines = new List[countInRow];
+                for (int col = 0; col < countInRow; col++) {
+                    int idx = i + col;
+                    String desc = "";
+                    if (counts) {
+                        JSONArray it = src.optJSONArray(idx);
+                        if (it == null) { names[col] = ""; qtys[col] = -1; colors[col] = WHITE; dlines[col] = java.util.Collections.emptyList(); continue; }
+                        names[col] = it.optString(0);
+                        qtys[col] = it.optInt(1);
+                        colors[col] = it.optInt(2) == 1 ? 0xFFB8D0FF : WHITE;
+                        desc = it.optString(3);
+                    } else {
+                        names[col] = src.optString(idx);
+                        qtys[col] = -1;
+                        colors[col] = GOLD;
+                        desc = kdesc != null ? kdesc.optString(idx) : "";
+                    }
+                    List<String> lines = desc.isEmpty() ? java.util.Collections.emptyList() : wrap(desc, descSz, cw - 6 * u);
+                    if (lines.size() > 2) lines = lines.subList(0, 2);
+                    dlines[col] = lines;
+                    float h = 44 * u + lines.size() * descLh + 10 * u;
+                    if (h > rowH) rowH = h;
+                }
+                for (int col = 0; col < countInRow; col++) {
+                    float x = in.left + col * (cw + gap);
+                    String qStr = qtys[col] >= 0 ? "×" + qtys[col] : "";
+                    float qw = qtys[col] >= 0 ? measure(qStr, 26 * u) + 12 * u : 0;
+                    fitLabel(c, names[col], x, y + 34 * u, nameSz, cw - qw, colors[col], Paint.Align.LEFT);
+                    if (qtys[col] >= 0) label(c, qStr, x + cw, y + 34 * u, 26 * u, GOLD, Paint.Align.RIGHT);
+                    float dy = y + 64 * u;
+                    for (String dl : dlines[col]) {
+                        label(c, dl, x + 2 * u, dy, descSz, 0xFFA8B8D8, Paint.Align.LEFT);
+                        dy += descLh;
+                    }
+                    fill.setShader(null);
+                    fill.setColor(0x20FFFFFF);
+                    c.drawRect(x, y + rowH - 2 * u, x + cw, y + rowH, fill);
+                }
+                y += rowH;
+            }
+            return y + 12 * u;
         }
         int cols = in.width() > 560 * u ? 2 : 1;
         float gap = 36 * u, cw = (in.width() - gap * (cols - 1)) / cols, rowH = 52 * u;
@@ -919,6 +1449,407 @@ public class CompanionView extends View {
         return y + rows * rowH + 10 * u;
     }
 
+    /** Mini-guía completa de estados alterados (Negativos y Positivos) en español. */
+    private float drawStatusGuide(Canvas c, RectF in, float y, float u) {
+        y = drawStatusSection(c, in, y, u, "Estados negativos", StatusGuide.NEGATIVE, 0xFF6A1E1E, 0xFFFFB088, "Cura: ");
+        y += 14 * u;
+        y = drawStatusSection(c, in, y, u, "Estados positivos", StatusGuide.POSITIVE, 0xFF0E4A50, 0xFF8AF0F0, "Origen / Contra: ");
+        return y + 12 * u;
+    }
+
+    private float drawStatusSection(Canvas c, RectF in, float y, float u, String heading,
+                                    List<StatusGuide.Entry> list, int badgeBg, int badgeFg, String cureLabel) {
+        label(c, heading, in.left, y + 36 * u, 32 * u, badgeFg, Paint.Align.LEFT);
+        divider(c, in, y + 48 * u, u);
+        y += 58 * u;
+        for (StatusGuide.Entry e : list) {
+            float pw = measure(e.name, 24 * u) + 24 * u;
+            RectF pill = new RectF(in.left, y, in.left + pw, y + 36 * u);
+            fill.setShader(null);
+            fill.setColor(badgeBg);
+            c.drawRoundRect(pill, 18 * u, 18 * u, fill);
+            stroke.setColor(badgeFg & 0x90FFFFFF);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(pill, 18 * u, 18 * u, stroke);
+            label(c, e.name, pill.centerX(), y + 26 * u, 24 * u, badgeFg, Paint.Align.CENTER);
+            y += 46 * u;
+            for (String line : wrap(e.effect, 24 * u, in.width() - 12 * u)) {
+                label(c, line, in.left + 8 * u, y + 20 * u, 24 * u, WHITE, Paint.Align.LEFT);
+                y += 30 * u;
+            }
+            for (String line : wrap(cureLabel + e.cure, 22 * u, in.width() - 12 * u)) {
+                label(c, line, in.left + 8 * u, y + 18 * u, 22 * u, 0xFF9AE8B0, Paint.Align.LEFT);
+                y += 28 * u;
+            }
+            divider(c, in, y + 8 * u, u);
+            y += 18 * u;
+        }
+        return y;
+    }
+
+    /** Tarjeta flotante con la explicación de un estado al tocar su chip. */
+    private void drawStatusPopup(Canvas c, float W, float H, float u, StatusGuide.Entry e) {
+        fill.setShader(null);
+        fill.setColor(0xAA000000);
+        c.drawRect(0, 0, W, H, fill);
+        float pw = Math.min(W - 60 * u, 760 * u);
+        List<String> effLines = wrap(e.effect, 28 * u, pw - 56 * u);
+        List<String> cureLines = wrap((e.positive ? "Origen / Contra: " : "Cura: ") + e.cure, 26 * u, pw - 56 * u);
+        float ph = 110 * u + effLines.size() * 36 * u + 16 * u + cureLines.size() * 34 * u + 56 * u;
+        float pl = (W - pw) / 2f, pt = (H - ph) / 2f;
+        window(c, pl, pt, pl + pw, pt + ph);
+        int bg = e.positive ? 0xFF0E4A50 : 0xFF6A1E1E;
+        int fg = e.positive ? 0xFF8AF0F0 : 0xFFFFB088;
+        String tag = e.positive ? "POSITIVO" : "NEGATIVO";
+        float tw = measure(tag, 22 * u) + 22 * u;
+        RectF tb = new RectF(pl + pw - 26 * u - tw, pt + 22 * u, pl + pw - 26 * u, pt + 56 * u);
+        fill.setColor(bg);
+        c.drawRoundRect(tb, 16 * u, 16 * u, fill);
+        label(c, tag, tb.centerX(), tb.top + 24 * u, 22 * u, fg, Paint.Align.CENTER);
+        label(c, e.name, pl + 28 * u, pt + 54 * u, 38 * u, WHITE, Paint.Align.LEFT);
+        float y = pt + 98 * u;
+        for (String line : effLines) {
+            label(c, line, pl + 28 * u, y, 28 * u, LIGHT, Paint.Align.LEFT);
+            y += 36 * u;
+        }
+        y += 14 * u;
+        for (String line : cureLines) {
+            label(c, line, pl + 28 * u, y, 26 * u, 0xFF9AE8B0, Paint.Align.LEFT);
+            y += 34 * u;
+        }
+        label(c, "Toca en cualquier lugar para cerrar", pl + pw / 2f, pt + ph - 20 * u, 22 * u, DIM, Paint.Align.CENTER);
+    }
+
+    /** Panel Guía (Modo Táctico): Historia / Habilidades Enemigas / Límites / Chocobos. */
+    private float drawGuidePanel(Canvas c, RectF in, float y, float u) {
+        switch (guideSub) {
+        case 1: return drawEnemySkillsGuide(c, in, y, u);
+        case 2: return drawLimitsGuide(c, in, y, u);
+        case 3: return drawChocoboGuide(c, in, y, u);
+        default: return drawStoryGuide(c, in, y, u);
+        }
+    }
+
+    private float drawStoryGuide(Canvas c, RectF in, float y, float u) {
+        int gm = state.optInt("gm", 0);
+        int curIdx = StoryGuide.indexFor(gm);
+        int idx = storyManualIdx >= 0 ? Math.max(0, Math.min(StoryGuide.CHAPTERS.length - 1, storyManualIdx)) : curIdx;
+        StoryGuide.Chapter ch = StoryGuide.CHAPTERS[idx];
+
+        // Chapter navigation header: [◀] Title (X/N) [Actual] [▶]
+        float bh = 46 * u, nw = 54 * u, gap = 8 * u;
+        storyPrevBox.set(in.left, y + 4 * u, in.left + nw, y + 4 * u + bh);
+        storyNextBox.set(in.right - nw, y + 4 * u, in.right, y + 4 * u + bh);
+        fill.setShader(null);
+        fill.setColor(idx > 0 ? 0xFF1D3264 : 0xFF182038);
+        c.drawRoundRect(storyPrevBox, 10 * u, 10 * u, fill);
+        label(c, "◀", storyPrevBox.centerX(), storyPrevBox.centerY() + 9 * u, 24 * u, idx > 0 ? WHITE : DIM, Paint.Align.CENTER);
+        fill.setColor(idx < StoryGuide.CHAPTERS.length - 1 ? 0xFF1D3264 : 0xFF182038);
+        c.drawRoundRect(storyNextBox, 10 * u, 10 * u, fill);
+        label(c, "▶", storyNextBox.centerX(), storyNextBox.centerY() + 9 * u, 24 * u,
+                idx < StoryGuide.CHAPTERS.length - 1 ? WHITE : DIM, Paint.Align.CENTER);
+        float midL = storyPrevBox.right + gap, midR = storyNextBox.left - gap;
+        if (storyManualIdx >= 0 && storyManualIdx != curIdx) {
+            float aw = 104 * u;
+            storyNowBox.set(midR - aw, y + 4 * u, midR, y + 4 * u + bh);
+            fill.setColor(0xFF4A3A10);
+            c.drawRoundRect(storyNowBox, 10 * u, 10 * u, fill);
+            stroke.setColor(GOLD);
+            stroke.setStrokeWidth(1.5f * u);
+            c.drawRoundRect(storyNowBox, 10 * u, 10 * u, stroke);
+            label(c, "Actual", storyNowBox.centerX(), storyNowBox.centerY() + 8 * u, 21 * u, GOLD, Paint.Align.CENTER);
+            midR = storyNowBox.left - gap;
+        }
+        String chTitle = (idx + 1) + "/" + StoryGuide.CHAPTERS.length + " · " + ch.title;
+        fitLabel(c, chTitle, (midL + midR) / 2f, y + 34 * u, 27 * u, midR - midL, GOLD, Paint.Align.CENTER);
+        y += bh + 16 * u;
+
+        // Card 1: ¿Dónde ir ahora?
+        y = drawGuideCard(c, in, y, u, "¿Dónde ir ahora?", new String[]{ ch.where }, 0xFF183060, 0xFF80C8FF, false);
+        // Card 2: Pistas paso a paso
+        y = drawGuideCard(c, in, y, u, "Pistas y pasos", ch.hints, 0xFF14244C, 0xFF9AE8B0, true);
+        // Card 3: Secundarias disponibles aquí
+        y = drawGuideCard(c, in, y, u, "Opcional y secundarias", ch.sidequests, 0xFF1A2048, 0xFFE0B8FF, true);
+        // Card 4: Perdibles en este tramo (if viewing current chapter)
+        if (idx == curIdx) {
+            Missables.Stretch ms = Missables.at(gm);
+            if (ms != null) {
+                y = drawGuideCard(c, in, y, u, ms.headingEs, ms.thingsEs, 0xFF3E2E0C, 0xFFFFD24A, true);
+            }
+        }
+        return y + 10 * u;
+    }
+
+    private float drawGuideCard(Canvas c, RectF in, float y, float u, String heading, String[] bullets,
+                                int bg, int accent, boolean showBullets) {
+        if (bullets == null || bullets.length == 0) return y;
+        float textSz = 24 * u, lh = 31 * u;
+        float totalH = 48 * u;
+        List<List<String>> wrapped = new ArrayList<>();
+        for (String b : bullets) {
+            List<String> lines = wrap(b, textSz, in.width() - (showBullets ? 52 : 30) * u);
+            wrapped.add(lines);
+            totalH += lines.size() * lh + 8 * u;
+        }
+        totalH += 8 * u;
+        RectF box = new RectF(in.left, y, in.right, y + totalH);
+        fill.setShader(null);
+        fill.setColor(bg);
+        c.drawRoundRect(box, 12 * u, 12 * u, fill);
+        stroke.setColor(accent & 0x80FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        c.drawRoundRect(box, 12 * u, 12 * u, stroke);
+        label(c, heading, box.left + 14 * u, box.top + 34 * u, 27 * u, accent, Paint.Align.LEFT);
+        float cy = box.top + 66 * u;
+        for (List<String> lines : wrapped) {
+            boolean first = true;
+            for (String line : lines) {
+                if (showBullets && first) label(c, "•", box.left + 16 * u, cy, textSz, accent, Paint.Align.LEFT);
+                label(c, line, box.left + (showBullets ? 36 : 14) * u, cy, textSz, WHITE, Paint.Align.LEFT);
+                cy += lh;
+                first = false;
+            }
+            cy += 8 * u;
+        }
+        return y + totalH + 12 * u;
+    }
+
+    private float drawEnemySkillsGuide(Canvas c, RectF in, float y, float u) {
+        int mask = state.optInt("eskill", 0);
+        int learned = Integer.bitCount(mask & 0xFFFFFF);
+        label(c, "Habilidades Enemigas aprendidas", in.left, y + 32 * u, 27 * u, GOLD, Paint.Align.LEFT);
+        label(c, learned + " / 24", in.right, y + 32 * u, 27 * u, learned == 24 ? 0xFF7CE8A8 : WHITE, Paint.Align.RIGHT);
+        bar(c, in.left, y + 44 * u, in.width(), 12 * u, learned / 24.0, 0xFF2F6FD8, 0xFF7CE8A8);
+        y += 68 * u;
+        for (EnemySkillGuide.Skill sk : EnemySkillGuide.ALL) {
+            boolean ok = ((mask >> sk.bit) & 1) != 0;
+            String mark = ok ? "✓ " : "○ ";
+            int nc = ok ? 0xFF8CE8A0 : WHITE;
+            float rx = in.right;
+            if (sk.missable && !ok) {
+                String tag = "PERDIBLE";
+                float tw = measure(tag, 19 * u) + 14 * u;
+                RectF tb = new RectF(rx - tw, y + 4 * u, rx, y + 32 * u);
+                fill.setShader(null);
+                fill.setColor(0xFF6A1E1E);
+                c.drawRoundRect(tb, 8 * u, 8 * u, fill);
+                label(c, tag, tb.centerX(), y + 24 * u, 19 * u, 0xFFFFB088, Paint.Align.CENTER);
+                rx -= tw + 6 * u;
+            }
+            if (sk.manip && !ok) {
+                String tag = "Manipular";
+                float tw = measure(tag, 19 * u) + 14 * u;
+                RectF tb = new RectF(rx - tw, y + 4 * u, rx, y + 32 * u);
+                fill.setShader(null);
+                fill.setColor(0xFF143C54);
+                c.drawRoundRect(tb, 8 * u, 8 * u, fill);
+                label(c, tag, tb.centerX(), y + 24 * u, 19 * u, 0xFF8AF0F0, Paint.Align.CENTER);
+                rx -= tw + 6 * u;
+            }
+            fitLabel(c, mark + sk.name, in.left, y + 28 * u, 26 * u, rx - in.left - 8 * u, nc, Paint.Align.LEFT);
+            String info = sk.enemies + " — " + sk.where;
+            fitLabel(c, info, in.left + 26 * u, y + 54 * u, 21 * u, in.width() - 26 * u, ok ? DIM : 0xFFA8B8D8, Paint.Align.LEFT);
+            divider(c, in, y + 66 * u, u);
+            y += 70 * u;
+        }
+        return y + 10 * u;
+    }
+
+    private float drawLimitsGuide(Canvas c, RectF in, float y, float u) {
+        JSONArray party = state.optJSONArray("party");
+        if (party == null || party.length() == 0) {
+            label(c, "Sin personajes activos", in.centerX(), in.top + 70 * u, 30 * u, DIM, Paint.Align.CENTER);
+            return y + 100 * u;
+        }
+        for (int i = 0; i < party.length(); i++) {
+            JSONObject m = party.optJSONObject(i);
+            if (m == null) continue;
+            int cid = m.optInt("id", -1);
+            if (cid < 0 || cid >= LimitGuide.CHARS.length) continue;
+            LimitGuide.CharLimits cl = LimitGuide.CHARS[cid];
+            int kills = m.optInt("kills", 0);
+            int liml = m.optInt("liml", 1);
+            JSONArray limu = m.optJSONArray("limu");
+            int u1 = limu != null ? limu.optInt(0) : 0;
+            int u2 = limu != null ? limu.optInt(1) : 0;
+            int u3 = limu != null ? limu.optInt(2) : 0;
+            String goal = LimitGuide.nextGoal(cid, kills, u1, u2, u3, liml);
+            List<String> gLines = wrap(goal, 23 * u, in.width() - 28 * u);
+            List<String> hLines = wrap(cl.lv4Hint, 21 * u, in.width() - 28 * u);
+            float cardH = 98 * u + gLines.size() * 30 * u + hLines.size() * 27 * u + 16 * u;
+            RectF box = new RectF(in.left, y, in.right, y + cardH);
+            fill.setShader(null);
+            fill.setColor(0x38102050);
+            c.drawRoundRect(box, 12 * u, 12 * u, fill);
+            stroke.setColor(0x608FB4E8);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(box, 12 * u, 12 * u, stroke);
+            label(c, m.optString("name"), box.left + 14 * u, box.top + 36 * u, 30 * u, WHITE, Paint.Align.LEFT);
+            label(c, "Bajas: " + grouped(kills), box.right - 14 * u, box.top + 34 * u, 24 * u, LABEL, Paint.Align.RIGHT);
+            // Limit unlock pills: 1-1, 1-2, 2-1, 2-2, 3-1, 3-2, 4
+            String[] tags = { "1-1", "1-2", "2-1", "2-2", "3-1", "3-2", "Nv4" };
+            float px = box.left + 14 * u, py = box.top + 48 * u, ph = 32 * u;
+            for (int k = 0; k < tags.length; k++) {
+                if (cl.names[k].isEmpty()) continue;
+                boolean has = LimitGuide.has(liml, k);
+                float pw = measure(tags[k], 20 * u) + 18 * u;
+                RectF pb = new RectF(px, py, px + pw, py + ph);
+                fill.setColor(has ? 0xFF4A3A10 : 0xFF182038);
+                c.drawRoundRect(pb, 8 * u, 8 * u, fill);
+                stroke.setColor(has ? GOLD : 0x40FFFFFF);
+                stroke.setStrokeWidth(1.5f * u);
+                c.drawRoundRect(pb, 8 * u, 8 * u, stroke);
+                label(c, tags[k], pb.centerX(), py + 23 * u, 20 * u, has ? GOLD : DIM, Paint.Align.CENTER);
+                px += pw + 8 * u;
+            }
+            float cy = box.top + 106 * u;
+            for (String gl : gLines) {
+                label(c, gl, box.left + 14 * u, cy, 23 * u, 0xFFA8FFD0, Paint.Align.LEFT);
+                cy += 30 * u;
+            }
+            cy += 4 * u;
+            for (String hl : hLines) {
+                label(c, hl, box.left + 14 * u, cy, 21 * u, 0xFFA8B8D8, Paint.Align.LEFT);
+                cy += 27 * u;
+            }
+            y += cardH + 12 * u;
+        }
+        return y + 10 * u;
+    }
+
+    private float drawChocoboGuide(Canvas c, RectF in, float y, float u) {
+        label(c, "Tus establos de Chocobos", in.left, y + 32 * u, 28 * u, GOLD, Paint.Align.LEFT);
+        divider(c, in, y + 44 * u, u);
+        y += 54 * u;
+        JSONArray ch = state.optJSONArray("choco");
+        if (ch == null || ch.length() == 0) {
+            label(c, "Aún no tienes chocobos en los establos de la Granja.", in.left, y + 28 * u, 24 * u, DIM, Paint.Align.LEFT);
+            y += 50 * u;
+        } else {
+            for (int i = 0; i < ch.length(); i++) {
+                JSONArray e = ch.optJSONArray(i);
+                if (e == null || e.length() < 6) continue;
+                int slot = e.optInt(0), type = e.optInt(1), fem = e.optInt(2);
+                int spd = e.optInt(3), mspd = e.optInt(4), races = e.optInt(5);
+                String tName = ChocoboGuide.typeName(type);
+                int tc = ChocoboGuide.typeColor(type);
+                label(c, "#" + slot + " " + tName + " (" + (fem == 1 ? "Hembra" : "Macho") + ")", in.left, y + 30 * u, 25 * u, tc, Paint.Align.LEFT);
+                label(c, "Vel " + spd + "/" + mspd + " · " + races + " vict.", in.right, y + 30 * u, 22 * u, LIGHT, Paint.Align.RIGHT);
+                divider(c, in, y + 42 * u, u);
+                y += 46 * u;
+            }
+            y += 10 * u;
+        }
+        label(c, "Guía rápida hasta el Chocobo Dorado", in.left, y + 32 * u, 28 * u, 0xFF80C8FF, Paint.Align.LEFT);
+        divider(c, in, y + 44 * u, u);
+        y += 54 * u;
+        for (String[] step : ChocoboGuide.STEPS) {
+            y = drawGuideCard(c, in, y, u, step[0], new String[]{ step[1] }, 0xFF14244C, GOLD, false);
+        }
+        return y + 10 * u;
+    }
+
+    /** Diálogo de confirmación para optimizar equipo/materias, estrategias, builds y deshacer. */
+    private void drawOptPopup(Canvas c, float W, float H, float u) {
+        fill.setShader(null);
+        fill.setColor(0xC0000000);
+        c.drawRect(0, 0, W, H, fill);
+        float pw = Math.min(W - 40 * u, 820 * u);
+        float stratH = 50 * u, btnH = 70 * u, preH = 52 * u, botH = 56 * u, gap = 10 * u;
+        float ph = 86 * u + stratH + gap + 3 * (btnH + gap) + 34 * u + preH + gap + botH + 22 * u;
+        float pl = (W - pw) / 2f, pt = Math.max(14 * u, (H - ph) / 2f);
+        optModalBox.set(pl, pt, pl + pw, pt + ph);
+        window(c, pl, pt, pl + pw, pt + ph);
+        label(c, "Optimizar y Builds", pl + pw / 2f, pt + 42 * u, 32 * u, GOLD, Paint.Align.CENTER);
+        fitLabel(c, "Elige estrategia para los 3 personajes activos (conserva objetos y AP)", pl + pw / 2f, pt + 72 * u, 21 * u, pw - 36 * u, LIGHT, Paint.Align.CENTER);
+
+        // Strategy selector row: Equilibrado / Farm AP / Jefes
+        float y = pt + 86 * u;
+        String[] strats = { "Equilibrado", "Farm AP", "Jefes" };
+        float sw = (pw - 48 * u - 2 * gap) / 3f;
+        for (int i = 0; i < 3; i++) {
+            float sx = pl + 24 * u + i * (sw + gap);
+            optStratBoxes[i].set(sx, y, sx + sw, y + stratH);
+            boolean sel = (i == optStrat);
+            if (sel) goldWindow(c, optStratBoxes[i], true);
+            else {
+                fill.setShader(null);
+                fill.setColor(0xFF1A2858);
+                c.drawRoundRect(optStratBoxes[i], 10 * u, 10 * u, fill);
+                stroke.setColor(0x70FFFFFF);
+                stroke.setStrokeWidth(2 * u);
+                c.drawRoundRect(optStratBoxes[i], 10 * u, 10 * u, stroke);
+            }
+            fitLabel(c, strats[i], optStratBoxes[i].centerX(), optStratBoxes[i].centerY() + 9 * u, 23 * u, sw - 12 * u,
+                    sel ? 0xFF2A1A00 : WHITE, Paint.Align.CENTER);
+        }
+        y += stratH + gap;
+
+        String[] titles = { "Equipo + Materias", "Solo Equipo", "Solo Materias" };
+        String[] subs = {
+            optStrat == 1 ? "Prioriza armas/armaduras Doble/Triple AP y materias sin dominar"
+                : optStrat == 2 ? "Prioriza Cinta, defensas, Ataque Final+Fénix y Barrera/Cura"
+                : "Mejores armas, armaduras, accesorios y combos enlazados",
+            "Armas, armaduras y accesorios (mantiene tus materias)",
+            "Combos y mejores materias en las ranuras actuales"
+        };
+        int[] bgs = { 0xFF144A34, 0xFF1D3566, 0xFF282468 };
+        int[] bds = { 0xFF7CE8A8, 0xFF8FB4E8, 0xFFC0A0FF };
+        for (int i = 0; i < 3; i++) {
+            optChoiceBoxes[i].set(pl + 24 * u, y, pl + pw - 24 * u, y + btnH);
+            fill.setShader(null);
+            fill.setColor(bgs[i]);
+            c.drawRoundRect(optChoiceBoxes[i], 12 * u, 12 * u, fill);
+            stroke.setColor(bds[i]);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(optChoiceBoxes[i], 12 * u, 12 * u, stroke);
+            label(c, titles[i], optChoiceBoxes[i].centerX(), y + 31 * u, 26 * u, WHITE, Paint.Align.CENTER);
+            fitLabel(c, subs[i], optChoiceBoxes[i].centerX(), y + 57 * u, 19 * u, optChoiceBoxes[i].width() - 22 * u, LIGHT, Paint.Align.CENTER);
+            y += btnH + gap;
+        }
+
+        // Presets row (Build 1 & Build 2)
+        label(c, "Builds guardadas (se conservan al reiniciar)", pl + pw / 2f, y + 22 * u, 20 * u, LABEL, Paint.Align.CENTER);
+        y += 32 * u;
+        int builds = state.optInt("builds", 0);
+        String[] pLbl = { "Guardar B1", "Cargar B1", "Guardar B2", "Cargar B2" };
+        boolean[] pOn = { true, (builds & 1) != 0, true, (builds & 2) != 0 };
+        float bw4 = (pw - 48 * u - 3 * gap) / 4f;
+        for (int i = 0; i < 4; i++) {
+            float bx = pl + 24 * u + i * (bw4 + gap);
+            optPresetBoxes[i].set(bx, y, bx + bw4, y + preH);
+            fill.setShader(null);
+            fill.setColor(pOn[i] ? (i % 2 == 0 ? 0xFF1E325C : 0xFF14424A) : 0xFF1C2030);
+            c.drawRoundRect(optPresetBoxes[i], 10 * u, 10 * u, fill);
+            stroke.setColor(pOn[i] ? (i % 2 == 0 ? 0xFF8FB4E8 : 0xFF80E8E8) : 0x40FFFFFF);
+            stroke.setStrokeWidth(1.5f * u);
+            c.drawRoundRect(optPresetBoxes[i], 10 * u, 10 * u, stroke);
+            fitLabel(c, pLbl[i], optPresetBoxes[i].centerX(), optPresetBoxes[i].centerY() + 8 * u, 21 * u, bw4 - 10 * u,
+                    pOn[i] ? WHITE : DIM, Paint.Align.CENTER);
+        }
+        y += preH + gap;
+
+        // Bottom row: Deshacer + Cancelar
+        boolean canUndo = state.optInt("undo", 0) == 1;
+        float halfW = (pw - 48 * u - gap) / 2f;
+        optUndoBox.set(pl + 24 * u, y, pl + 24 * u + halfW, y + botH);
+        fill.setShader(null);
+        fill.setColor(canUndo ? 0xFF4A3A10 : 0xFF1C2030);
+        c.drawRoundRect(optUndoBox, 12 * u, 12 * u, fill);
+        stroke.setColor(canUndo ? GOLD : 0x40FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        c.drawRoundRect(optUndoBox, 12 * u, 12 * u, stroke);
+        label(c, "Deshacer último", optUndoBox.centerX(), optUndoBox.centerY() + 9 * u, 24 * u, canUndo ? GOLD : DIM, Paint.Align.CENTER);
+
+        optChoiceBoxes[3].set(optUndoBox.right + gap, y, pl + pw - 24 * u, y + botH);
+        fill.setColor(0xFF3A2430);
+        c.drawRoundRect(optChoiceBoxes[3], 12 * u, 12 * u, fill);
+        stroke.setColor(0x90FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        c.drawRoundRect(optChoiceBoxes[3], 12 * u, 12 * u, stroke);
+        label(c, "Cancelar", optChoiceBoxes[3].centerX(), optChoiceBoxes[3].centerY() + 9 * u, 24 * u, WHITE, Paint.Align.CENTER);
+    }
+
     /** The world map with where the party and its vehicles are (from the savemap when the party
      *  is not on the world map now). */
     private float drawMap(Canvas c, RectF in, float u) {
@@ -940,6 +1871,40 @@ public class CompanionView extends View {
         stroke.setColor(0x80FFFFFF);
         stroke.setStrokeWidth(2 * u);
         c.drawRect(dst, stroke);
+        if (tacticalMode) {
+            // World Map POIs overlay (towns & Materia caves / secrets)
+            if (mapPoisOn) {
+                for (ChocoboGuide.Poi p : ChocoboGuide.MAP_POIS) {
+                    float px = mapX(dst, Math.round(p.nx * WorldMap.WORLD_W), cx0, cx1);
+                    float py = mapY(dst, Math.round(p.nz * WorldMap.WORLD_H), cz0, cz1);
+                    fill.setShader(null);
+                    fill.setColor(0xD0081024);
+                    float lw = measure(p.label, 17 * u) + 10 * u;
+                    float lx = Math.max(dst.left + 4 * u, Math.min(dst.right - lw - 4 * u, px - lw / 2f));
+                    float ly = py - 24 * u;
+                    if (ly < dst.top + 4 * u) ly = py + 10 * u;
+                    r.set(lx, ly, lx + lw, ly + 22 * u);
+                    c.drawRoundRect(r, 6 * u, 6 * u, fill);
+                    label(c, p.label, r.centerX(), ly + 16 * u, 17 * u, p.secret ? GOLD : 0xFFDCE8FF, Paint.Align.CENTER);
+                    fill.setColor(p.secret ? GOLD : 0xFF7FC8FF);
+                    c.drawCircle(px, py, (p.secret ? 6 : 4.5f) * u, fill);
+                    stroke.setColor(0xFF0A1020);
+                    stroke.setStrokeWidth(1.5f * u);
+                    c.drawCircle(px, py, (p.secret ? 6 : 4.5f) * u, stroke);
+                }
+            }
+            // Floating toggle button at top-right of map
+            String pt = mapPoisOn ? "Lugares: ON" : "Lugares: OFF";
+            float pw = measure(pt, 21 * u) + 22 * u, ph = 38 * u;
+            mapPoiBtnBox.set(dst.right - 10 * u - pw, dst.top + 10 * u, dst.right - 10 * u, dst.top + 10 * u + ph);
+            fill.setShader(null);
+            fill.setColor(mapPoisOn ? 0xD0163A5E : 0xC0141828);
+            c.drawRoundRect(mapPoiBtnBox, 10 * u, 10 * u, fill);
+            stroke.setColor(mapPoisOn ? GOLD : 0x80FFFFFF);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(mapPoiBtnBox, 10 * u, 10 * u, stroke);
+            label(c, pt, mapPoiBtnBox.centerX(), mapPoiBtnBox.centerY() + 8 * u, 21 * u, mapPoisOn ? GOLD : LIGHT, Paint.Align.CENTER);
+        }
         List<String> legend = new ArrayList<>();
         JSONArray veh = state.optJSONArray("veh");
         for (int i = 0; veh != null && i < veh.length(); i++) {
@@ -1054,7 +2019,9 @@ public class CompanionView extends View {
             y += 80 * u;
         }
         int speed = Math.max(1, state.optInt("speed", 1)), slow = state.optInt("slow");
-        String[] names = { "Speed", "Slow", "No battles", "Battle+" };
+        String[] names = tacticalMode
+                ? new String[] { "Velocidad", "Lento", "Sin combates", "Combate+" }
+                : new String[] { "Speed", "Slow", "No battles", "Battle+" };
         int[] cmds = { CMD_SPEED, CMD_SLOW, CMD_BATTLES, CMD_BPLUS };
         boolean[] on = { speed > 1, slow > 0, state.optInt("noenc") == 1, state.optInt("bplus") == 1 };
         String[] val = { speed > 1 ? state.optString("speedx", String.valueOf(speed)) + "×" : "OFF", slow > 0 ? slowText(slow) : "OFF", on[2] ? "ON" : "OFF", on[3] ? "ON" : "OFF" };
@@ -1081,7 +2048,13 @@ public class CompanionView extends View {
         }
         int trows = (names.length + cols - 1) / cols;
         y += trows * bh + (trows - 1) * gap + 24 * u;
-        String[][] rows = {
+        String[][] rows = tacticalMode ? new String[][] {
+            { "Combates librados", grouped(st.optLong("battles")) },
+            { "Huidas", grouped(st.optLong("escapes")) },
+            { "Enemigos derrotados", grouped(st.optLong("kills")) },
+            { "Carreras chocobo", grouped(st.optLong("races")) },
+            { "Objetos clave", String.valueOf(strings(state.optJSONArray("keys")).size()) },
+        } : new String[][] {
             { "Battles fought", grouped(st.optLong("battles")) },
             { "Escapes", grouped(st.optLong("escapes")) },
             { "Enemies defeated", grouped(st.optLong("kills")) },
@@ -1098,8 +2071,8 @@ public class CompanionView extends View {
         JSONArray love = state.optJSONArray("love");
         if (love != null && love.length() > 0) {
             y += 20 * u;
-            label(c, "Date points", in.left, y + 36 * u, 30 * u, GOLD, Paint.Align.LEFT);
-            label(c, "highest = Gold Saucer date", in.right, y + 36 * u, 24 * u, DIM, Paint.Align.RIGHT);
+            label(c, tacticalMode ? "Puntos de cita" : "Date points", in.left, y + 36 * u, 30 * u, GOLD, Paint.Align.LEFT);
+            label(c, tacticalMode ? "mayor = cita Gold Saucer" : "highest = Gold Saucer date", in.right, y + 36 * u, 24 * u, DIM, Paint.Align.RIGHT);
             y += 50 * u;
             int best = -1, top = -1;
             for (int i = 0; i < love.length(); i++) {
@@ -1151,10 +2124,22 @@ public class CompanionView extends View {
                 fill.setColor(0x55FFFFFF);
                 c.drawRoundRect(b.box, 14 * u, 14 * u, fill);
             }
-            String t = (battle && b.pad == PAD_Y) ? "Back" : b.label;
-            if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + state.optString("speedx", String.valueOf(state.optInt("speed", 1))) + "×";
-            else if (b.cmd == CMD_SLOW && state.optInt("slow") > 0) t = "Slow " + slowText(state.optInt("slow"));
-            else if (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1) t = "No battles";
+            String t;
+            if (tacticalMode) {
+                if (b.pad == PAD_Y) t = battle ? "Atrás" : "Menú";
+                else if (b.cmd == CMD_SAVE) t = "Guardar";
+                else if (b.cmd == CMD_LOAD) t = "Cargar";
+                else if (b.cmd == CMD_SPEED) t = state.optInt("speed", 1) > 1 ? "Vel. " + state.optString("speedx", String.valueOf(state.optInt("speed", 1))) + "×" : "Vel.";
+                else if (b.cmd == CMD_SLOW) t = state.optInt("slow") > 0 ? "Lento " + slowText(state.optInt("slow")) : "Lento";
+                else if (b.cmd == CMD_BATTLES) t = state.optInt("noenc") == 1 ? "Sin comb." : "Combates";
+                else if (b.cmd == CMD_BPLUS) t = "Combate+";
+                else t = b.label;
+            } else {
+                t = (battle && b.pad == PAD_Y) ? "Back" : b.label;
+                if (b.cmd == CMD_SPEED && state.optInt("speed", 1) > 1) t = "Speed " + state.optString("speedx", String.valueOf(state.optInt("speed", 1))) + "×";
+                else if (b.cmd == CMD_SLOW && state.optInt("slow") > 0) t = "Slow " + slowText(state.optInt("slow"));
+                else if (b.cmd == CMD_BATTLES && state.optInt("noenc") == 1) t = "No battles";
+            }
             emoji.setTextSize(30 * u);
             emoji.setColor(on ? GOLD : WHITE);
             c.drawText(b.icon, b.box.centerX(), b.box.top + bh * 0.40f, emoji);
@@ -1915,12 +2900,46 @@ public class CompanionView extends View {
             invalidate();
             return true;
         }
+        if (optPopupOpen) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                for (int i = 0; i < optStratBoxes.length; i++) {
+                    if (optStratBoxes[i].contains(x, y)) {
+                        Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                        optStrat = i;
+                        invalidate();
+                        return true;
+                    }
+                }
+                optPopupOpen = false;
+                int base = CMD_OPT_ALL + optStrat * 3;
+                if (optChoiceBoxes[0].contains(x, y)) triggerOptimize(base, "Optimizando equipo y materias...");
+                else if (optChoiceBoxes[1].contains(x, y)) triggerOptimize(base + 1, "Optimizando equipo...");
+                else if (optChoiceBoxes[2].contains(x, y)) triggerOptimize(base + 2, "Optimizando materias...");
+                else if (optPresetBoxes[0].contains(x, y)) triggerOptimize(CMD_SAVE_B1, "Guardando Build 1...");
+                else if (optPresetBoxes[1].contains(x, y)) triggerOptimize(CMD_LOAD_B1, "Cargando Build 1...");
+                else if (optPresetBoxes[2].contains(x, y)) triggerOptimize(CMD_SAVE_B2, "Guardando Build 2...");
+                else if (optPresetBoxes[3].contains(x, y)) triggerOptimize(CMD_LOAD_B2, "Cargando Build 2...");
+                else if (optUndoBox.contains(x, y) && state.optInt("undo", 0) == 1) triggerOptimize(CMD_UNDO, "Deshaciendo cambio...");
+                else Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+            }
+            return true;
+        }
+        if (statusPopup != null) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                statusPopup = null;
+                invalidate();
+            }
+            return true;
+        }
         if (battleMenuTouch(e)) return true;
         switch (e.getActionMasked()) {
         case MotionEvent.ACTION_DOWN:
             pressed = null;
             pressedTab = -1;
             dragging = false;
+            tapCandidate = false;
+            tapDownX = x; tapDownY = y;
             bookPressed = !legacyBattle() && !bookBox.isEmpty() && bookBox.contains(x, y);
             if (bookPressed) { invalidate(); return true; }
             hidePressed = onHide != null && !legacyBattle() && !hideBox.isEmpty() && hideBox.contains(x, y);
@@ -1929,12 +2948,15 @@ public class CompanionView extends View {
             if (pressed == null && legacyBattle()) {
                 if (y >= areaTop && y < areaBottom) battleTap(x, y);
             } else if (pressed == null) {
-                for (int i = 0; i < tabBoxes.length; i++) if (tabBoxes[i].contains(x, y)) pressedTab = i;
+                int tabCount = activeTabs().length + 1;
+                for (int i = 0; i < tabCount; i++) if (tabBoxes[i].contains(x, y)) pressedTab = i;
                 if (pressedTab < 0 && panelBox.contains(x, y)) {
                     dragging = true;
                     dragMoved = false;
                     dragY0 = y;
                     dragScroll0 = scroll[shownView];
+                } else if (pressedTab < 0) {
+                    tapCandidate = true;
                 }
             }
             invalidate();
@@ -1979,6 +3001,21 @@ public class CompanionView extends View {
                     Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                     missOpen = !missOpen;
                     scroll[shownView] = 0;
+                } else if (!dragMoved && tacticalMode && !goalStripBox.isEmpty() && goalStripBox.contains(x, y)) {
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    tab = 1; guideSub = 0; storyManualIdx = -1; scroll[V_GUIDE] = 0;
+                    prefs.edit().putInt("tab", tab).apply();
+                } else if (!dragMoved && tacticalMode && shownView == V_GUIDE && checkGuideSubTap(x, y)) {
+                    // handled
+                } else if (!dragMoved && tacticalMode && shownView == V_ITEMS && checkItemFilterTap(x, y)) {
+                    // handled
+                } else if (!dragMoved && tacticalMode && shownView == V_MAP && !mapPoiBtnBox.isEmpty() && mapPoiBtnBox.contains(x, y)) {
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    mapPoisOn = !mapPoisOn;
+                } else if (!dragMoved && tacticalMode && shownView == V_MATERIA && checkMatSubTap(x, y)) {
+                    // handled
+                } else if (!dragMoved && tacticalMode && checkStatusChipTap(x, y)) {
+                    // handled
                 } else if (!dragMoved) {
                     for (int i = 0; i < toggleBoxes.size(); i++) {
                         if (toggleBoxes.get(i).contains(x, y)) {
@@ -1986,6 +3023,14 @@ public class CompanionView extends View {
                             nativeCommand(toggleCmds.get(i));
                         }
                     }
+                }
+                invalidate();
+                return true;
+            }
+            if (tapCandidate) {
+                tapCandidate = false;
+                if (tacticalMode && Math.hypot(x - tapDownX, y - tapDownY) < 20 * u) {
+                    checkStatusChipTap(x, y);
                 }
                 invalidate();
                 return true;
@@ -2001,6 +3046,7 @@ public class CompanionView extends View {
             bookPressed = false;
             hidePressed = false;
             dragging = false;
+            tapCandidate = false;
             invalidate();
             return true;
         default:
@@ -2008,9 +3054,98 @@ public class CompanionView extends View {
         }
     }
 
+    private boolean checkGuideSubTap(float x, float y) {
+        for (int i = 0; i < guideSubBoxes.length; i++) {
+            if (guideSubBoxes[i].contains(x, y)) {
+                Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                guideSub = i;
+                scroll[V_GUIDE] = 0;
+                return true;
+            }
+        }
+        int curIdx = StoryGuide.indexFor(state.optInt("gm", 0));
+        int idx = storyManualIdx >= 0 ? storyManualIdx : curIdx;
+        if (!storyPrevBox.isEmpty() && storyPrevBox.contains(x, y) && idx > 0) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            storyManualIdx = idx - 1;
+            scroll[V_GUIDE] = 0;
+            return true;
+        }
+        if (!storyNextBox.isEmpty() && storyNextBox.contains(x, y) && idx < StoryGuide.CHAPTERS.length - 1) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            storyManualIdx = idx + 1;
+            scroll[V_GUIDE] = 0;
+            return true;
+        }
+        if (!storyNowBox.isEmpty() && storyNowBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            storyManualIdx = -1;
+            scroll[V_GUIDE] = 0;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean checkItemFilterTap(float x, float y) {
+        for (int i = 0; i < itemFilterBoxes.length; i++) {
+            if (itemFilterBoxes[i].contains(x, y)) {
+                Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                itemFilter = i;
+                scroll[V_ITEMS] = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void triggerOptimize(int cmd, String msg) {
+        Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+        nativeCommand(cmd);
+        flash = msg;
+        flashUntil = System.currentTimeMillis() + 2000;
+    }
+
+    private boolean checkMatSubTap(float x, float y) {
+        if (!optBtnBox.isEmpty() && optBtnBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            String m = state.optString("mode");
+            if ("field".equals(m) || "world".equals(m)) {
+                optPopupOpen = true;
+            } else {
+                flash = "Solo disponible en campo o mapa";
+                flashUntil = System.currentTimeMillis() + 2200;
+            }
+            return true;
+        }
+        for (int i = 0; i < matSubBoxes.length; i++) {
+            if (matSubBoxes[i].contains(x, y)) {
+                Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                matSub = i;
+                scroll[V_MATERIA] = 0;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean checkStatusChipTap(float x, float y) {
+        for (StatusChipHit h : statusChipHits) {
+            if (h.box.contains(x, y)) {
+                StatusGuide.Entry entry = StatusGuide.find(h.key);
+                if (entry != null) {
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    statusPopup = entry;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private void selectTab(int t) {
         Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-        if (t == TABS.length) wide = !wide;          // « / »: the party column
+        int n = activeTabs().length;
+        if (t == n) wide = !wide;          // « / »: the party column
         else if (t == 0 && tab == 0 && bmMore && battleNow) bmMore = false;   // Auto again: back to the battle on its own
         else tab = t;
         prefs.edit().putInt("tab", tab).putBoolean("wide", wide).apply();
@@ -2043,7 +3178,11 @@ public class CompanionView extends View {
             return;
         }
         nativeCommand(b.cmd);
-        flash = b.cmd == CMD_SAVE ? "Saving state..." : b.cmd == CMD_LOAD ? "Loading state..." : null;
+        if (tacticalMode) {
+            flash = b.cmd == CMD_SAVE ? "Guardando estado..." : b.cmd == CMD_LOAD ? "Cargando estado..." : null;
+        } else {
+            flash = b.cmd == CMD_SAVE ? "Saving state..." : b.cmd == CMD_LOAD ? "Loading state..." : null;
+        }
         flashUntil = System.currentTimeMillis() + 1500;
     }
 }
