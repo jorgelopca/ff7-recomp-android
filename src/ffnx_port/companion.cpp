@@ -435,6 +435,8 @@ namespace {
 bool g_has_undo = false;
 bool g_builds_loaded = false;
 bool g_build_saved[2] = { false, false };
+unsigned g_opt_seq = 0;
+std::string g_opt_msg;
 void ensure_builds_loaded();
 
 // Compute party member's active elemental & status defenses from armor, accessory, and armor links.
@@ -668,8 +670,9 @@ std::string build_snapshot() {
             first = false;
         }
     }
-    snprintf(b, sizeof b, "],\"bloot\":[%u,%u,%u],\"undo\":%d,\"builds\":%d,",
-             bl_exp, bl_ap, bl_gil, g_has_undo ? 1 : 0, (g_build_saved[0] ? 1 : 0) | (g_build_saved[1] ? 2 : 0));
+    snprintf(b, sizeof b, "],\"bloot\":[%u,%u,%u],\"undo\":%d,\"builds\":%d,\"optseq\":%u,\"optmsg\":\"%s\",",
+             bl_exp, bl_ap, bl_gil, g_has_undo ? 1 : 0, (g_build_saved[0] ? 1 : 0) | (g_build_saved[1] ? 2 : 0),
+             g_opt_seq, g_opt_msg.c_str());
     j += b;
     j += ff7_bm_json();                  // the touch battle menu (battle_menu.cpp)
     j += "\"layout\":";
@@ -699,9 +702,31 @@ int count_links(const uint8_t *slots) {
     return n;
 }
 
+// Canonical FF7 lore roles by savemap character ID (0..8):
+// 0 Cloud (Guerrero/Híbrido), 1 Barret (Tanque/Artillero), 2 Tifa (Luchadora DPS),
+// 3 Aeris (Sanadora/Soporte), 4 Red XIII (Velocista/Táctico), 5 Yuffie (Ninja/Morfo),
+// 6 Cait Sith (Mago/Soporte), 7 Vincent (Mago Oscuro), 8 Cid (Dragontino DPS).
+enum CharRole { ROLE_WARRIOR, ROLE_TANK, ROLE_MONK, ROLE_HEALER, ROLE_SPEED, ROLE_NINJA, ROLE_SUPPORT, ROLE_MAGE, ROLE_DRAGOON };
+
+CharRole char_role(unsigned cid) {
+    switch (cid) {
+    case 0: return ROLE_WARRIOR;
+    case 1: return ROLE_TANK;
+    case 2: return ROLE_MONK;
+    case 3: return ROLE_HEALER;
+    case 4: return ROLE_SPEED;
+    case 5: return ROLE_NINJA;
+    case 6: return ROLE_SUPPORT;
+    case 7: return ROLE_MAGE;
+    case 8: return ROLE_DRAGOON;
+    default: return ROLE_WARRIOR;
+    }
+}
+
 int score_weapon(const uint8_t *r, unsigned cid, int strat) {
     uint16_t eq = *(const uint16_t *)(r + 0x0E);
     if (!(eq & (1u << cid))) return -999999;
+    CharRole role = char_role(cid);
     int atk = r[0x04];
     int growth = std::min((int)r[0x09], 3);
     const uint8_t *slots = r + 0x1C;
@@ -710,21 +735,33 @@ int score_weapon(const uint8_t *r, unsigned cid, int strat) {
     if (ns > 0 && (slots[0] == 1 || slots[0] == 2 || slots[0] == 3)) zero_growth = true;
     int stat_bonus = 0;
     for (int k = 0; k < 4; k++) {
-        if (r[0x14 + k] != 0xFF && r[0x18 + k] != 0xFF) stat_bonus += r[0x18 + k] * 2;
+        uint8_t st = r[0x14 + k], amt = r[0x18 + k];
+        if (st == 0xFF || amt == 0xFF) continue;
+        int w = 2;
+        if ((role == ROLE_HEALER || role == ROLE_MAGE || role == ROLE_SUPPORT) && (st == 2 || st == 3)) w = 5; // Mag/Spr
+        else if ((role == ROLE_MONK || role == ROLE_WARRIOR || role == ROLE_DRAGOON) && st == 0) w = 4;        // Str
+        else if (role == ROLE_TANK && st == 1) w = 4;                                                           // Vit
+        else if ((role == ROLE_SPEED || role == ROLE_NINJA) && (st == 4 || st == 5)) w = 4;                     // Dex/Luck
+        stat_bonus += amt * w;
     }
     if (strat == 1) {   // Farm AP: maximize Double/Triple growth * slots!
         int eff_g = zero_growth ? 0 : std::max(1, growth);
         return eff_g * ns * 35 + nl * 12 + atk + (zero_growth ? -200 : 0);
     }
+    if (role == ROLE_HEALER || role == ROLE_MAGE || role == ROLE_SUPPORT) {
+        return atk * 2 + ns * 18 + nl * 26 + (zero_growth && ns > 0 ? -16 : growth * 8) + stat_bonus;
+    }
     if (strat == 2) {   // Bosses: attack + linked pairs + slots
         return atk * 4 + ns * 14 + nl * 28 + stat_bonus;
     }
-    return atk * 3 + ns * 12 + nl * 20 + (zero_growth && ns > 0 ? -18 : growth * 8) + stat_bonus;
+    int atk_w = (role == ROLE_MONK || role == ROLE_DRAGOON || role == ROLE_WARRIOR) ? 4 : 3;
+    return atk * atk_w + ns * 12 + nl * 20 + (zero_growth && ns > 0 ? -18 : growth * 8) + stat_bonus;
 }
 
 int score_armor(const uint8_t *r, unsigned cid, int strat) {
     uint16_t eq = *(const uint16_t *)(r + 0x12);
     if (!(eq & (1u << cid))) return -999999;
+    CharRole role = char_role(cid);
     int def = r[0x02], mdef = r[0x03];
     const uint8_t *slots = r + 0x09;
     int ns = count_slots(slots), nl = count_links(slots);
@@ -735,36 +772,54 @@ int score_armor(const uint8_t *r, unsigned cid, int strat) {
         int eff_g = zero_growth ? 0 : std::max(1, growth);
         return eff_g * ns * 35 + nl * 12 + def + mdef + (zero_growth ? -200 : 0);
     }
-    if (strat == 2) {   // Bosses: strong defense + linked slots + elemental armor bonus
-        int el_b = (r[0x00] <= 2 && *(const uint16_t *)(r + 0x14) != 0 && *(const uint16_t *)(r + 0x14) != 0xFFFF) ? 80 : 0;
-        return def * 3 + mdef * 3 + ns * 14 + nl * 30 + el_b;
+    int el_b = (r[0x00] <= 2 && *(const uint16_t *)(r + 0x14) != 0 && *(const uint16_t *)(r + 0x14) != 0xFFFF) ? 60 : 0;
+    if (role == ROLE_TANK) {   // Barret: strongly favors raw Def/MDef + elemental armor + linked armor slots
+        return def * 4 + mdef * 3 + ns * 14 + nl * 26 + el_b + (strat == 2 ? el_b : 0);
     }
-    return def * 2 + mdef * 2 + ns * 14 + nl * 22 + (zero_growth && ns > 0 ? -12 : growth * 6);
+    if (role == ROLE_HEALER || role == ROLE_MAGE || role == ROLE_SUPPORT) {
+        return def * 2 + mdef * 3 + ns * 18 + nl * 28 + el_b;
+    }
+    if (strat == 2) {
+        return def * 3 + mdef * 3 + ns * 14 + nl * 30 + el_b + 20;
+    }
+    return def * 2 + mdef * 2 + ns * 14 + nl * 22 + el_b / 2 + (zero_growth && ns > 0 ? -12 : growth * 6);
 }
 
 int score_accessory(const uint8_t *r, unsigned cid, int strat) {
     uint16_t eq = *(const uint16_t *)(r + 0x0C);
     if (!(eq & (1u << cid))) return -999999;
+    CharRole role = char_role(cid);
     uint8_t spec = r[0x05];
     // Never auto-equip traps: Fury Ring (1 = Berserk) or Curse Ring (2 = Death Sentence)
     if (spec == 1 || spec == 2) return -1000;
     int sc = 0;
     uint32_t st = *(const uint32_t *)(r + 0x08);
     int st_cnt = __builtin_popcount(st);
-    sc += st_cnt >= 10 ? (strat == 2 ? 900 : 600) : st_cnt * (strat == 2 ? 36 : 28);
+    // Ribbon is top priority, especially on Healer / Tank / Bosses
+    int rib = (strat == 2 ? 900 : 620) + ((role == ROLE_HEALER || role == ROLE_TANK) ? 120 : 0);
+    sc += st_cnt >= 10 ? rib : st_cnt * (strat == 2 ? 36 : 28);
     uint8_t el_mod = r[0x04];
     uint16_t el_mask = *(const uint16_t *)(r + 0x06);
     if (el_mod <= 2 && el_mask != 0 && el_mask != 0xFFFF) {
         int ec = __builtin_popcount((unsigned)el_mask);
         int mult = (el_mod == 0 ? 75 : el_mod == 1 ? 50 : 30);
-        sc += ec * (strat == 2 ? mult + 25 : mult);
+        sc += ec * (strat == 2 ? mult + 25 : mult) + (role == ROLE_TANK ? 50 : 0);
     }
-    if (spec == 4) sc += 260;       // Sprint Shoes (Auto-Haste)
-    else if (spec == 6) sc += (strat == 2 ? 320 : 240);  // Protect Ring (Barrier + MBarrier)
-    else if (spec == 3) sc += 160;  // Reflect Ring
+    if (spec == 4) sc += 250 + ((role == ROLE_SPEED || role == ROLE_NINJA || role == ROLE_MONK) ? 90 : 0); // Sprint Shoes
+    else if (spec == 6) sc += (strat == 2 ? 320 : 240) + (role == ROLE_TANK ? 90 : 0);                     // Protect Ring
+    else if (spec == 3) sc += 160 + ((role == ROLE_HEALER || role == ROLE_MAGE) ? 60 : 0);                 // Reflect Ring
     else if (spec == 5) sc += 120;
     for (int k = 0; k < 2; k++) {
-        if (r[k] <= 5 && r[2 + k] != 0xFF) sc += r[2 + k] * 4;
+        uint8_t t = r[k], a = r[2 + k];
+        if (t > 5 || a == 0xFF) continue;
+        int w = 4;
+        if (role == ROLE_TANK) w = (t == 1 ? 9 : t == 3 ? 6 : t == 0 ? 4 : 2);
+        else if (role == ROLE_HEALER || role == ROLE_SUPPORT) w = (t == 2 ? 9 : t == 3 ? 8 : t == 4 ? 4 : 2);
+        else if (role == ROLE_MAGE) w = (t == 2 ? 10 : t == 3 ? 6 : t == 4 ? 4 : 2);
+        else if (role == ROLE_MONK || role == ROLE_DRAGOON) w = (t == 0 ? 9 : (t == 4 || t == 5) ? 6 : 3);
+        else if (role == ROLE_WARRIOR) w = (t == 0 ? 8 : t == 2 ? 6 : t == 4 ? 5 : 3);
+        else if (role == ROLE_SPEED || role == ROLE_NINJA) w = ((t == 4 || t == 5) ? 8 : t == 0 ? 5 : 3);
+        sc += a * w;
     }
     return sc;
 }
@@ -835,15 +890,22 @@ void save_undo(const savemap *sm) {
     g_has_undo = (g_undo.np > 0);
 }
 
+void set_opt_status(const char *msg) {
+    g_opt_msg = msg ? msg : "";
+    g_opt_seq++;
+    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "%s", g_opt_msg.c_str());
+    std::fprintf(stderr, "[companion] opt: %s\n", g_opt_msg.c_str());
+}
+
 void undo_optimize() {
     if (!g_has_undo || !ff7_externals.savemap) {
-        show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Nada que deshacer");
+        set_opt_status("Nada que deshacer");
         return;
     }
     struct game_mode *gm = getmode_cached();
     const int mode = gm ? (int)gm->driver_mode : -1;
     if (mode != MODE_FIELD && mode != MODE_WORLDMAP) {
-        show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Solo en campo o mapa");
+        set_opt_status("Solo en campo o mapa");
         return;
     }
     savemap *sm = ff7_externals.savemap;
@@ -859,7 +921,7 @@ void undo_optimize() {
         std::memcpy(c.equipped_materia, g_undo.cmat[p], sizeof c.equipped_materia);
     }
     g_has_undo = false;
-    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Cambio deshecho");
+    set_opt_status("Cambio deshecho");
 }
 
 void save_build(int slot) {
@@ -886,7 +948,7 @@ void save_build(int slot) {
     g_builds[slot] = b;
     g_build_saved[slot] = true;
     persist_builds();
-    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, slot == 0 ? "Build 1 guardada" : "Build 2 guardada");
+    set_opt_status(slot == 0 ? "Build 1 guardada" : "Build 2 guardada");
 }
 
 void load_build(int slot) {
@@ -1116,6 +1178,7 @@ void optimize_party(int cmd) {
                 if (sc > best_ws) { best_ws = sc; best_w = (int)wid; }
             }
             if (best_w >= 0) { new_wpn[p] = (uint8_t)best_w; eq_pool[128u + best_w]--; }
+            else if (new_wpn[p] < 128 && eq_pool[128u + new_wpn[p]] > 0) { eq_pool[128u + new_wpn[p]]--; }
 
             int best_a = -1, best_as = -999999;
             for (auto &kv : eq_pool) {
@@ -1125,6 +1188,7 @@ void optimize_party(int cmd) {
                 if (sc > best_as) { best_as = sc; best_a = (int)aid; }
             }
             if (best_a >= 0) { new_arm[p] = (uint8_t)best_a; eq_pool[256u + best_a]--; }
+            else if (new_arm[p] < 32 && eq_pool[256u + new_arm[p]] > 0) { eq_pool[256u + new_arm[p]]--; }
 
             int best_ac = -1, best_acs = 0;   // only equip accessory if positive value
             if (acdata) {
@@ -1241,19 +1305,72 @@ void optimize_party(int cmd) {
             }
         }
 
+        // Helper: rank active party slot 0..np-1 matching a prioritized list of character IDs (Lore roles)
+        auto link_free = [&](const LinkSlot &lk) -> bool {
+            return !lk.used && avail[lk.p][lk.s0] && avail[lk.p][lk.s0 + 1];
+        };
+        auto is_in_free_link = [&](int p, int s) -> bool {
+            for (const auto &lk : links) {
+                if (link_free(lk) && lk.p == p && (s == lk.s0 || s == lk.s0 + 1)) return true;
+            }
+            return false;
+        };
+        auto mark_links_using = [&](int p, int s) {
+            for (auto &lk : links) {
+                if (lk.p == p && (s == lk.s0 || s == lk.s0 + 1)) lk.used = true;
+            }
+        };
+        auto best_party_for = [&](const int *cid_order, int n_order, bool need_link, int pref_arm) -> int {
+            for (int oi = 0; oi < n_order; oi++) {
+                for (int p = 0; p < np; p++) {
+                    if ((int)pids[p] != cid_order[oi]) continue;
+                    if (need_link) {
+                        for (const auto &lk : links) {
+                            if (link_free(lk) && lk.p == p && (pref_arm < 0 || (lk.arm ? 1 : 0) == pref_arm)) return p;
+                        }
+                    } else {
+                        for (int s = 0; s < 16; s++) if (avail[p][s]) return p;
+                    }
+                }
+            }
+            return -1;
+        };
+
+        // Lore preference lists (character IDs: 0 Cloud, 1 Barret, 2 Tifa, 3 Aeris, 4 Red, 5 Yuffie, 6 Cait, 7 Vincent, 8 Cid)
+        const int lore_morph[]   = { 5, 0, 2, 8, 4, 1, 7, 6, 3 };   // Yuffie first (Conformer full Morph dmg!)
+        const int lore_healer[]  = { 3, 6, 4, 7, 0, 5, 1, 8, 2 };   // Aeris > Cait > Red > Vincent
+        const int lore_tank[]    = { 1, 8, 0, 2, 4, 6, 5, 7, 3 };   // Barret > Cid > Cloud
+        const int lore_phys[]    = { 2, 0, 8, 5, 1, 4, 7, 6, 3 };   // Tifa > Cloud > Cid > Yuffie
+        const int lore_mage[]    = { 7, 3, 6, 0, 4, 5, 8, 1, 2 };   // Vincent > Aeris > Cait > Cloud
+        const int lore_ninja[]   = { 5, 4, 2, 0, 7, 8, 1, 6, 3 };   // Yuffie > Red > Tifa
+        const int lore_speed[]   = { 4, 5, 3, 2, 0, 6, 7, 8, 1 };   // Red > Yuffie > Aeris > Tifa
+
         int link_rr = 0;
-        auto place_link = [&](unsigned sup_id, const unsigned *partners, int npart, int pref_arm /*-1 any, 0 wpn, 1 arm*/) -> bool {
+        auto place_link = [&](unsigned sup_id, const unsigned *partners, int npart, int pref_arm,
+                              const int *lore_pref = nullptr, int n_lore = 0) -> bool {
             if (!has_mat(sup_id)) return false;
             unsigned chosen_p = 0xFF;
             for (int i = 0; i < npart; i++) if (has_mat(partners[i])) { chosen_p = partners[i]; break; }
             if (chosen_p == 0xFF) return false;
             int idx = -1;
-            // Try matching preferred armor/weapon first, rotating party members for balance
+            // First try lore-preferred character with preferred arm/wpn, then lore-preferred any link, then round-robin
+            if (lore_pref && n_lore > 0) {
+                for (int pass = 0; pass < 2 && idx < 0; pass++) {
+                    int want_p = best_party_for(lore_pref, n_lore, true, pass == 0 ? pref_arm : -1);
+                    if (want_p < 0) continue;
+                    for (size_t i = 0; i < links.size(); i++) {
+                        if (!link_free(links[i]) || links[i].p != want_p) continue;
+                        if (pass == 0 && pref_arm >= 0 && (links[i].arm ? 1 : 0) != pref_arm) continue;
+                        idx = (int)i;
+                        break;
+                    }
+                }
+            }
             for (int pass = 0; pass < 2 && idx < 0; pass++) {
                 for (int off = 0; off < np && idx < 0; off++) {
                     int want_p = (link_rr + off) % np;
                     for (size_t i = 0; i < links.size(); i++) {
-                        if (links[i].used || links[i].p != want_p) continue;
+                        if (!link_free(links[i]) || links[i].p != want_p) continue;
                         if (pass == 0 && pref_arm >= 0 && (links[i].arm ? 1 : 0) != pref_arm) continue;
                         idx = (int)i;
                         break;
@@ -1271,63 +1388,110 @@ void optimize_party(int cmd) {
             return true;
         };
 
-        // Phase 1: Best linked combos first
-        const unsigned p_final[]   = { 84, 55, 70, 53 };
-        const unsigned p_all_h[]   = { 53 };
-        const unsigned p_all_b[]   = { 62, 65, 54 };
-        const unsigned p_addeff[]  = { 86, 65, 56, 58, 60, 68, 74, 69, 57 };
-        const unsigned p_elem[]    = { 87, 82, 69, 84, 83, 80, 76, 75, 77, 78, 49, 50, 52, 51, 60, 74 };
-        const unsigned p_quad[]    = { 88, 72, 64, 69, 85, 81, 61, 49, 50, 52 };
-        const unsigned p_hpabs[]   = { 89, 48, 90, 72, 64, 41, 88, 81, 49, 52, 50 };
-        const unsigned p_mpabs[]   = { 89, 72, 64, 73, 88, 49, 50, 52 };
-        const unsigned p_addcut[]  = { 41, 40, 36, 15, 14, 64, 49 };
-        const unsigned p_stealw[]  = { 14, 15, 41, 64, 49, 50, 52 };
-        const unsigned p_mpturb[]  = { 89, 88, 72, 64, 69, 85, 81, 76, 75, 77 };
-        const unsigned p_mcount[]  = { 89, 72, 64, 70, 53, 55, 49 };
-        const unsigned p_count[]   = { 43, 41, 36, 40 };
-        const unsigned p_sneak[]   = { 86, 89, 62, 65, 36, 40, 56 };
-        const unsigned p_all_atk[] = { 49, 50, 52, 51, 60, 61, 68, 54, 53, 62, 65 };
-
-        place_link(32, p_final,  4, -1);                                        // Final Attack + Phoenix
-        place_link(23, p_all_h,  1, -1);                                        // All + Restore
-        place_link(23, p_all_b,  3, -1);                                        // All + Barrier / Time / Heal
-        while (place_link(30, p_addeff, 9, 1)) {}                               // Added Effect (prefer Armor)
-        while (place_link(29, p_elem, 16, peek_lv(29) >= 2 ? 1 : 0)) {}         // Elemental (Lv2+ Armor, Lv1 Weapon)
-        while (place_link(35, p_quad, 10, -1)) {}                               // Quadra Magic
-        while (place_link(28, p_hpabs, 11, -1)) {}                              // HP Absorb
-        while (place_link(27, p_mpabs, 8, -1)) {}                               // MP Absorb
-        while (place_link(33, p_addcut, 7, -1)) {}                              // Added Cut
-        while (place_link(34, p_stealw, 7, -1)) {}                              // Steal as Well
-        while (place_link(26, p_mpturb, 10, -1)) {}                             // MP Turbo
-        while (place_link(25, p_mcount, 7, -1)) {}                              // Magic Counter
-        while (place_link(24, p_count, 4, -1)) {}                               // Counter
-        while (place_link(31, p_sneak, 7, -1)) {}                               // Sneak Attack
-        while (place_link(23, p_all_atk, 11, -1)) {}                            // Remaining All + Magic
-
-        // Phase 2: Fill remaining slots round-robin with best standalone materias
         int rr = 0;
-        auto put_single = [&](uint32_t mat_val, int prefer_p = -1) -> bool {
-            if (prefer_p >= 0 && prefer_p < np) {
+        auto put_single = [&](uint32_t mat_val, int prefer_p = -1, bool avoid_links = false) -> bool {
+            auto try_char = [&](int p, bool skip_links) -> bool {
                 for (int s = 0; s < 16; s++) {
-                    if (avail[prefer_p][s]) {
-                        new_cmat[prefer_p][s] = mat_val;
-                        avail[prefer_p][s] = false;
-                        return true;
-                    }
+                    if (!avail[p][s]) continue;
+                    if (skip_links && is_in_free_link(p, s)) continue;
+                    new_cmat[p][s] = mat_val;
+                    avail[p][s] = false;
+                    mark_links_using(p, s);
+                    return true;
                 }
+                return false;
+            };
+            if (prefer_p >= 0 && prefer_p < np) {
+                if (avoid_links && try_char(prefer_p, true)) return true;
+                if (try_char(prefer_p, false)) return true;
             }
-            for (int off = 0; off < np; off++) {
-                int p = (rr + off) % np;
-                for (int s = 0; s < 16; s++) {
-                    if (avail[p][s]) {
-                        new_cmat[p][s] = mat_val;
-                        avail[p][s] = false;
+            for (int pass = (avoid_links ? 0 : 1); pass < 2; pass++) {
+                for (int off = 0; off < np; off++) {
+                    int p = (rr + off) % np;
+                    if (try_char(p, pass == 0)) {
                         rr = (p + 1) % np;
                         return true;
                     }
                 }
             }
             return false;
+        };
+
+        // MANDATORY PRIORITY (ALL strategies): Morph (id 40) MUST always be equipped on an active party member!
+        // Prefer Yuffie (Conformer = full Morph damage), linking Added Cut + Morph if available, else an unlinked slot.
+        if (has_mat(40)) {
+            const unsigned p_morph_only[] = { 40 };
+            if (!place_link(33, p_morph_only, 1, 0, lore_morph, 9)) {
+                int mp_slot = best_party_for(lore_morph, 9, false, -1);
+                uint32_t mv = take_mat(40);
+                if (!put_single(mv, mp_slot, true)) pool.push_back(mv);
+            }
+        }
+
+        // Phase 1: Best linked combos routed by canonical Lore Role
+        const unsigned p_final[]   = { 84, 55, 70, 53 };
+        const unsigned p_all_h[]   = { 53 };
+        const unsigned p_all_bar[] = { 62 };
+        const unsigned p_all_tim[] = { 65, 54 };
+        const unsigned p_addeff[]  = { 86, 65, 56, 58, 60, 68, 74, 69, 57 };
+        const unsigned p_elem[]    = { 87, 82, 69, 84, 83, 80, 76, 75, 77, 78, 49, 50, 52, 51, 60, 74 };
+        const unsigned p_quad[]    = { 88, 72, 64, 69, 85, 81, 61, 49, 50, 52 };
+        const unsigned p_hpabs[]   = { 89, 48, 90, 72, 64, 41, 88, 81, 49, 52, 50 };
+        const unsigned p_mpabs[]   = { 89, 72, 64, 73, 88, 49, 50, 52 };
+        const unsigned p_addcut[]  = { 41, 36, 15, 14, 64, 49 };
+        const unsigned p_stealw[]  = { 14, 15, 41, 64, 49, 50, 52 };
+        const unsigned p_mpturb[]  = { 89, 88, 72, 64, 69, 85, 81, 76, 75, 77 };
+        const unsigned p_mcount[]  = { 89, 72, 64, 70, 53, 55, 49 };
+        const unsigned p_count[]   = { 43, 41, 36 };
+        const unsigned p_sneak[]   = { 86, 89, 62, 65, 36, 56 };
+        const unsigned p_all_atk[] = { 49, 50, 52, 51, 60, 61, 68, 54, 53, 62, 65 };
+
+        place_link(32, p_final,   4, -1, lore_tank,   9);                        // Final Attack + Phoenix (Tank/Surv)
+        place_link(23, p_all_h,   1, -1, lore_healer, 9);                        // All + Restore (Aeris/Healer)
+        place_link(23, p_all_bar, 1, -1, lore_tank,   9);                        // All + Barrier (Barret/Tank)
+        place_link(23, p_all_tim, 2, -1, lore_speed,  9);                        // All + Time / Heal (Red/Speed/Healer)
+        while (place_link(30, p_addeff, 9, 1, lore_mage,  9)) {}                 // Added Effect (Vincent/Armor)
+        while (place_link(29, p_elem, 16, peek_lv(29) >= 2 ? 1 : 0,
+                          peek_lv(29) >= 2 ? lore_tank : lore_phys, 9)) {}       // Elemental (Tank Armor / DPS Weapon)
+        while (place_link(35, p_quad,   10, -1, lore_mage,   9)) {}              // Quadra Magic (Vincent/Aeris)
+        while (place_link(28, p_hpabs,  11, -1, lore_phys,   9)) {}              // HP Absorb (Cloud/Tifa/Cid)
+        while (place_link(27, p_mpabs,   8, -1, lore_healer, 9)) {}              // MP Absorb (Aeris/Vincent)
+        while (place_link(33, p_addcut,  6, -1, lore_phys,   9)) {}              // Added Cut (Tifa/Cloud/Cid)
+        while (place_link(34, p_stealw,  7, -1, lore_ninja,  9)) {}              // Steal as Well (Yuffie/Red)
+        while (place_link(26, p_mpturb, 10, -1, lore_mage,   9)) {}              // MP Turbo (Vincent/Aeris)
+        while (place_link(25, p_mcount,  7, -1, lore_healer, 9)) {}              // Magic Counter (Aeris/Vincent)
+        while (place_link(24, p_count,   3, -1, lore_tank,   9)) {}              // Counter (Barret/Tifa)
+        while (place_link(31, p_sneak,   6, -1, lore_ninja,  9)) {}              // Sneak Attack (Yuffie/Red)
+        while (place_link(23, p_all_atk,11, -1, lore_mage,   9)) {}              // Remaining All + Magic
+
+        // Phase 2: Fill remaining slots with Lore-matched standalone materias
+        auto lore_for_mat = [&](unsigned id) -> int {
+            if (id == 11) {   // Long Range: prefer melee back-row, never Barret(1)/Yuffie(5)/Vincent(7)
+                for (int p = 0; p < np; p++) {
+                    unsigned c = pids[p];
+                    if (c != 1 && c != 5 && c != 7 && (unsigned char)sm->chars[c].field_20 == 0xFE) return p;
+                }
+                const int melee[] = { 2, 0, 8, 4, 3, 6 };
+                return best_party_for(melee, 6, false, -1);
+            }
+            switch (id) {
+            case 53: case 70: case 55: case 54: case 0: case 19: case 73:
+                return best_party_for(lore_healer, 9, false, -1);
+            case 16: case 1: case 62: case 71: case 13:
+                return best_party_for(lore_tank, 9, false, -1);
+            case 15: case 14: case 41: case 12: case 21: case 48:
+                return best_party_for(lore_phys, 9, false, -1);
+            case 36: case 39: case 4: case 10: case 37: case 40:
+                return best_party_for(lore_ninja, 9, false, -1);
+            case 65: case 2: case 44: case 56: case 42:
+                return best_party_for(lore_speed, 9, false, -1);
+            case 72: case 64: case 69: case 68: case 60: case 61: case 3: case 57: case 58: case 20: case 90:
+            case 74: case 75: case 76: case 77: case 78: case 79: case 80: case 81: case 82: case 83: case 84:
+            case 85: case 86: case 87: case 88: case 89:
+                return best_party_for(lore_mage, 9, false, -1);
+            default:
+                return -1;
+            }
         };
         if (strat == 1) {
             // Farm AP: fill remaining slots with unmastered materias first (excluding traps)
@@ -1337,31 +1501,28 @@ void optimize_party(int cmd) {
                 materia_level(mdata, id, *it >> 8, nullptr, &nx);
                 if (nx > 0 && id != 18 && id != 17 && id != 7 && id != 8 && id != 9) {
                     uint32_t mv = *it;
-                    if (put_single(mv)) { it = pool.erase(it); continue; }
+                    if (put_single(mv, lore_for_mat(id))) { it = pool.erase(it); continue; }
                 }
                 ++it;
             }
         }
         const unsigned prio_boss[] = {
-            44, 55, 70, 53, 62, 65, 54, 1, 0, 21, 19, 20, 73, 48, 90,
+            44, 55, 70, 53, 62, 65, 54, 1, 0, 16, 21, 19, 20, 73, 48, 90,
             15, 14, 12, 13, 11, 71, 72, 64, 69, 89, 88, 86, 84, 87, 85, 81, 82, 83, 80, 79,
-            10, 68, 61, 76, 75, 77, 78, 74, 49, 50, 52, 51, 60, 2, 3, 4, 36, 37, 41, 40, 56, 57, 58, 16, 43
+            10, 68, 61, 76, 75, 77, 78, 74, 49, 50, 52, 51, 60, 2, 3, 4, 36, 37, 41, 56, 57, 58, 43
         };
         const unsigned prio_std[] = {
             44, 21, 19, 20, 15, 14, 12, 73, 48, 90,
-            55, 70, 53, 54, 65, 62, 1, 0, 13, 11, 10,
+            55, 70, 53, 54, 65, 62, 1, 0, 16, 13, 11, 10,
             72, 64, 69, 89, 88, 86, 84, 87, 85, 81, 82, 83, 80, 79, 71, 68, 61, 76, 75, 77, 78, 74,
-            49, 50, 52, 51, 60, 2, 3, 4, 5, 6, 36, 37, 41, 40, 56, 57, 58, 16, 43, 39, 42, 59
+            49, 50, 52, 51, 60, 2, 3, 4, 5, 6, 36, 37, 41, 56, 57, 58, 43, 39, 42, 59
         };
         const unsigned *prio = (strat == 2) ? prio_boss : prio_std;
         const size_t nprio = (strat == 2) ? (sizeof prio_boss / sizeof prio_boss[0]) : (sizeof prio_std / sizeof prio_std[0]);
         for (size_t pi = 0; pi < nprio; pi++) {
             unsigned id = prio[pi];
             while (has_mat(id)) {
-                int pref = -1;
-                if (id == 11) {   // Long Range: prefer a back-row character
-                    for (int p = 0; p < np; p++) if ((unsigned char)sm->chars[pids[p]].field_20 == 0xFE) { pref = p; break; }
-                }
+                int pref = lore_for_mat(id);
                 uint32_t mv = take_mat(id);
                 if (!put_single(mv, pref)) { pool.push_back(mv); break; }
             }
@@ -1371,7 +1532,8 @@ void optimize_party(int cmd) {
         size_t placed = 0;
         for (int p = 0; p < np; p++) for (int s = 0; s < 16; s++) if (new_cmat[p][s] != 0xFFFFFFFFu) placed++;
         if (pool.size() > 200 || placed + pool.size() != total_before) {
-            show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "Sin espacio en inventario");
+            std::fprintf(stderr, "[companion] opt conservation abort: placed=%zu pool=%zu before=%zu\n", placed, pool.size(), total_before);
+            set_opt_status("Sin espacio en inventario");
             return;
         }
         for (int i = 0; i < 200; i++) w_mat[i] = i < (int)pool.size() ? pool[i] : 0xFFFFFFFFu;
@@ -1389,9 +1551,11 @@ void optimize_party(int cmd) {
         std::memcpy(c.equipped_materia, new_cmat[p], sizeof c.equipped_materia);
     }
     const char *tag = strat == 1 ? " (Farm AP)" : strat == 2 ? " (Jefes)" : "";
-    show_popup_msg(TEXTCOLOR_LIGHT_BLUE, "%s%s",
-                   sub == 0 ? "Equipo y materias optimizados" :
-                   sub == 1 ? "Equipo optimizado" : "Materias optimizadas", tag);
+    char done_msg[96];
+    snprintf(done_msg, sizeof done_msg, "%s%s",
+             sub == 0 ? "Equipo y materias optimizados" :
+             sub == 1 ? "Equipo optimizado" : "Materias optimizadas", tag);
+    set_opt_status(done_msg);
 }
 
 }  // namespace
