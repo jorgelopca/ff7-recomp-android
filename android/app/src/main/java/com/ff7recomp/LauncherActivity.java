@@ -2142,19 +2142,20 @@ public class LauncherActivity extends Activity {
         missBox.setChecked(prefs.getBoolean("missables", true));
         missBox.setOnCheckedChangeListener((b, on) -> prefs.edit().putBoolean("missables", on).apply());
         col.addView(missBox);
-        // The battle menu (2.0.1 touch menu; 2.0.2 where): both screens, the second only, or the main only.
-        // Two settings underneath: battle_menu (the touch menu on the second screen) and battle_menu_hide
-        // (the game's own windows left off the main screen while the touch menu shows).
-        col.addView(text("Battle menu", 16, TEXT));
-        col.addView(text("Where you choose commands in battle. The touch menu shows the game's commands, spells, items and "
-                + "targets as big buttons, with the enemies' HP and weaknesses; the buttons work the same everywhere", 14, DIM));
+        // The battle menu (2.0.1 touch menu; 2.0.2 where): both screens, the second only, main only,
+        // or Tactical / Guide mode (ES).
+        col.addView(text("Battle menu / Second screen mode", 16, TEXT));
+        col.addView(text("Where you choose commands in battle, or enable Modo Táctico / Guía (ES) for item descriptions, "
+                + "ally/enemy status details, status guide and materia combinations", 14, DIM));
         RadioGroup bmg = new RadioGroup(this);
-        final String[] bmNames = { "Second screen only", "Both screens", "Main screen only" };
+        final String[] bmNames = { "Second screen only", "Both screens", "Main screen only", "Modo Táctico / Guía (ES)" };
         final String[] bmNotes = { "the touch menu; the game's own battle windows are left off the main screen",
                                    "the touch menu, and the game's own windows on the main screen",
-                                   "the game's own battle windows, as in the original; the second screen shows the Auto panel" };
-        int bmCur = !prefs.getBoolean("battle_menu", true) ? 2 : prefs.getBoolean("battle_menu_hide", true) ? 0 : 1;
-        for (int k = 0; k < 3; k++) {
+                                   "the game's own battle windows, as in the original; the second screen shows the Auto panel",
+                                   "sin menú táctil en combate: muestra estados de aliados y enemigos, guía de estados, descripciones de objetos y combos de materias" };
+        boolean tacCur = prefs.getBoolean("tactical_mode", true);
+        int bmCur = tacCur ? 3 : !prefs.getBoolean("battle_menu", true) ? 2 : prefs.getBoolean("battle_menu_hide", true) ? 0 : 1;
+        for (int k = 0; k < 4; k++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(View.generateViewId());
             android.text.SpannableString label = new android.text.SpannableString(bmNames[k] + "   " + bmNotes[k]);
@@ -2164,7 +2165,11 @@ public class LauncherActivity extends Activity {
             rb.setTextColor(TEXT);
             rb.setTextSize(16);
             final int choice = k;
-            rb.setOnClickListener(v -> prefs.edit().putBoolean("battle_menu", choice != 2).putBoolean("battle_menu_hide", choice == 0).apply());
+            rb.setOnClickListener(v -> prefs.edit()
+                    .putBoolean("tactical_mode", choice == 3)
+                    .putBoolean("battle_menu", choice == 0 || choice == 1)
+                    .putBoolean("battle_menu_hide", choice == 0)
+                    .apply());
             bmg.addView(rb);
             if (k == bmCur) rb.setChecked(true);
         }
@@ -3708,8 +3713,9 @@ public class LauncherActivity extends Activity {
                     .putExtra("bottom_buttons", prefs.getBoolean("bottom_buttons", true))
                     .putExtra("game_art", prefs.getBoolean("game_art", false))
                     .putExtra("missables", prefs.getBoolean("missables", true))
-                    .putExtra("battle_menu", prefs.getBoolean("battle_menu", true))
-                    .putExtra("battle_menu_hide", prefs.getBoolean("battle_menu_hide", true))
+                    .putExtra("tactical_mode", prefs.getBoolean("tactical_mode", true))
+                    .putExtra("battle_menu", !prefs.getBoolean("tactical_mode", true) && prefs.getBoolean("battle_menu", true))
+                    .putExtra("battle_menu_hide", !prefs.getBoolean("tactical_mode", true) && prefs.getBoolean("battle_menu_hide", true))
                     .putExtra("battle_menu_full", prefs.getBoolean("battle_menu_full", false))
                     .putExtra("crt_filter", prefs.getBoolean("crt_filter", false))
                     .putExtra("aspect", prefs.getInt("aspect", 2))
