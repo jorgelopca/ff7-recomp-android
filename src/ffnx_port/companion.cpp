@@ -299,10 +299,13 @@ void savemap_json(std::string &j, const savemap *sm, bool world) {
         if (lv > best_lv[id]) best_lv[id] = lv;
     };
     for (int i = 0; i < 200; i++) note_mat(sm->materia[i], false);
+    bool in_party[9] = {};
     for (int slot = 0; slot < 3; slot++) {
         const unsigned cid = (unsigned char)sm->party_members[slot];
-        if (cid >= 9) continue;
-        for (int k = 0; k < 16; k++) note_mat(sm->chars[cid].equipped_materia[k], true);
+        if (cid < 9) in_party[cid] = true;
+    }
+    for (int cid = 0; cid < 9; cid++) {
+        for (int k = 0; k < 16; k++) note_mat(sm->chars[cid].equipped_materia[k], in_party[cid]);
     }
     j += "\"omat\":[";
     first = true;
@@ -316,6 +319,44 @@ void savemap_json(std::string &j, const savemap *sm, bool world) {
         first = false;
     }
     j += "],";
+    {
+        // Collectibles live state: Turtle's Paradise flyers (0x0D66), 1/35 Soldiers (id=95),
+        // Lv4 Limits learned mask (chars 0..8), and owned notable item/equip IDs (>= 87).
+        bool own_id[320] = {};
+        unsigned soldiers = 0;
+        for (int i = 0; i < 320; i++) {
+            const uint16_t raw = sm->items[i];
+            if (raw == 0xFFFF) continue;
+            const unsigned id = raw & 0x1FF, qty = raw >> 9;
+            if (qty == 0 || id >= 320) continue;
+            if (id == 95) soldiers += qty;
+            if (id >= 87) own_id[id] = true;
+        }
+        unsigned lim4_mask = 0;
+        for (int cid = 0; cid < 9; cid++) {
+            const savemap_char &ch = sm->chars[cid];
+            if (ch.learned_limit_break & 0x200u) lim4_mask |= (1u << cid);
+            unsigned w = (unsigned char)ch.equipped_weapon;
+            unsigned a = (unsigned char)ch.equipped_armor;
+            unsigned ac = (unsigned char)ch.field_1E;
+            if (w < 128) own_id[128 + w] = true;
+            if (a < 32) own_id[256 + a] = true;
+            if (ac < 32) own_id[288 + ac] = true;
+        }
+        char cb[128];
+        snprintf(cb, sizeof cb, "\"turtles\":%u,\"soldiers\":%u,\"lim4\":%u,\"oitems\":[",
+                 (unsigned)s[0x0D66], soldiers, lim4_mask);
+        j += cb;
+        bool of = true;
+        for (unsigned id = 87; id < 320; id++) {
+            if (!own_id[id]) continue;
+            char ib[16];
+            snprintf(ib, sizeof ib, "%s%u", of ? "" : ",", id);
+            j += ib;
+            of = false;
+        }
+        j += "],";
+    }
     {
         char eb[96];
         snprintf(eb, sizeof eb, "\"eskill\":%u,\"eskill_eq\":%d,\"choco\":[", eskill_all, eskill_eq);
@@ -567,9 +608,10 @@ std::string build_snapshot() {
     std::string j;
     j.reserve(2048);
     char b[512];
-    snprintf(b, sizeof b, "{\"ready\":1,\"mode\":\"%s\",\"loc\":\"%s\",\"gil\":%u,\"time\":%u,\"speed2x\":%d,"
+    const unsigned fid_now = (mode == MODE_FIELD && common_externals.current_field_id) ? (unsigned)*common_externals.current_field_id : 0u;
+    snprintf(b, sizeof b, "{\"ready\":1,\"mode\":\"%s\",\"loc\":\"%s\",\"fid\":%u,\"gil\":%u,\"time\":%u,\"speed2x\":%d,"
              "\"speed\":%d,\"speedx\":\"%g\",\"gm\":%d,\"slow\":%d,\"noenc\":%d,\"bplus\":%d,\"cine\":%d,\"party\":[",
-             mode_name(mode), loc, sm->gil, seconds, gamehacks.getCurrentSpeedhack() > 1.0 ? 1 : 0,
+             mode_name(mode), loc, fid_now, sm->gil, seconds, gamehacks.getCurrentSpeedhack() > 1.0 ? 1 : 0,
              ff7_booster_speed(), ff7_booster_speed_x(), gm_now, ff7_booster_slow(), ff7_booster_no_encounters(), ff7_booster_battle, cinematic(mode) ? 1 : 0);
     j += b;
     {

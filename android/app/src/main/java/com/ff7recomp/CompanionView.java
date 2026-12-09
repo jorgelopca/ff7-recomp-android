@@ -265,15 +265,16 @@ public class CompanionView extends View {
     private final RectF[] optChoiceBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
     private final RectF[] optPresetBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
     private final RectF optUndoBox = new RectF();
-    // Tactical Mode: Guía sub-tabs (Historia / Hab. Enem. / Límites / Chocobos) & chapter browser
-    private static final String[] GUIDE_SUBS = { "Historia", "Hab. Enem.", "Límites", "Chocobos" };
+    // Tactical Mode: Guía sub-tabs (Historia / Zona / Hab. Enem. / Límites / Chocobos) & chapter browser
+    private static final String[] GUIDE_SUBS = { "Historia", "Zona", "Hab. Enem.", "Límites", "Chocobos" };
     private int guideSub = 0;
     private int storyManualIdx = -1;   // -1 = follow live Game Moment
-    private final RectF[] guideSubBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    private final RectF[] guideSubBoxes = { new RectF(), new RectF(), new RectF(), new RectF(), new RectF() };
     private final RectF storyPrevBox = new RectF(), storyNextBox = new RectF(), storyNowBox = new RectF();
     private final RectF nt2BtnBox = new RectF();
     private boolean nt2On = true;
     private final RectF goalStripBox = new RectF();
+    private final RectF zoneStripBox = new RectF();
     // Tactical Mode: Items filter (Todos / Consumibles / Equipo / Clave)
     private static final String[] ITEM_FILTERS = { "Todos", "Consumibles", "Equipo", "Clave" };
     private int itemFilter = 0;
@@ -523,6 +524,7 @@ public class CompanionView extends View {
         storyNowBox.setEmpty();
         nt2BtnBox.setEmpty();
         goalStripBox.setEmpty();
+        zoneStripBox.setEmpty();
         for (RectF lb : mapLayerBoxes) lb.setEmpty();
         mapViewport.setEmpty();
         mapZoomInBox.setEmpty();
@@ -641,7 +643,26 @@ public class CompanionView extends View {
                 c.drawRoundRect(goalStripBox, 10 * u, 10 * u, stroke);
                 fitLabel(c, "Objetivo: " + curCh.title + "  ▸", goalStripBox.left + 16 * u,
                         goalStripBox.centerY() + 9 * u, 24 * u, goalStripBox.width() - 32 * u, 0xFFB8E0FF, Paint.Align.LEFT);
-                inner.top += gh + 10 * u;
+                inner.top += gh + 8 * u;
+                // Live zone collectibles strip (detects current field_id & pending flyers/soldiers/weapons/materias!)
+                ZoneCollectibles.Zone curZone = ZoneCollectibles.find(state);
+                int pend = ZoneCollectibles.pendingCount(curZone, state);
+                if (curZone != null && pend > 0) {
+                    float zh = (nar ? 52 : 44) * u;
+                    zoneStripBox.set(inner.left, inner.top, inner.right, inner.top + zh);
+                    fill.setShader(null);
+                    fill.setColor(0xFF143E32);
+                    c.drawRoundRect(zoneStripBox, 10 * u, 10 * u, fill);
+                    stroke.setColor(0x907CE8A8);
+                    stroke.setStrokeWidth(2 * u);
+                    c.drawRoundRect(zoneStripBox, 10 * u, 10 * u, stroke);
+                    String zt = "★ " + curZone.name + ": " + pend + (pend == 1 ? " coleccionable/objeto aquí  ▸" : " coleccionables/objetos aquí  ▸");
+                    fitLabel(c, zt, zoneStripBox.left + 16 * u, zoneStripBox.centerY() + 8 * u, 23 * u,
+                            zoneStripBox.width() - 32 * u, 0xFFA8FFD0, Paint.Align.LEFT);
+                    inner.top += zh + 10 * u;
+                } else {
+                    inner.top += 2 * u;
+                }
             }
             if (tacticalMode && !missList && view == V_GUIDE) {
                 float sh = (nar ? 62 : 52) * u, gap = 8 * u;
@@ -1990,14 +2011,103 @@ public class CompanionView extends View {
         label(c, "Toca en cualquier lugar para cerrar", pl + pw / 2f, pt + ph - 20 * u, 22 * u, DIM, Paint.Align.CENTER);
     }
 
-    /** Panel Guía (Modo Táctico): Historia / Habilidades Enemigas / Límites / Chocobos. */
+    /** Panel Guía (Modo Táctico): Historia / Zona / Habilidades Enemigas / Límites / Chocobos. */
     private float drawGuidePanel(Canvas c, RectF in, float y, float u) {
         switch (guideSub) {
-        case 1: return drawEnemySkillsGuide(c, in, y, u);
-        case 2: return drawLimitsGuide(c, in, y, u);
-        case 3: return drawChocoboGuide(c, in, y, u);
+        case 1: return drawZoneCollectibles(c, in, y, u);
+        case 2: return drawEnemySkillsGuide(c, in, y, u);
+        case 3: return drawLimitsGuide(c, in, y, u);
+        case 4: return drawChocoboGuide(c, in, y, u);
         default: return drawStoryGuide(c, in, y, u);
         }
+    }
+
+    /** Zona actual detectada en vivo + coleccionables/armas/carteles aquí + checklist global. */
+    private float drawZoneCollectibles(Canvas c, RectF in, float y, float u) {
+        java.util.Set<Integer> mats = ZoneCollectibles.ownedSet(state, "omat", true);
+        java.util.Set<Integer> items = ZoneCollectibles.ownedSet(state, "oitems", false);
+        int soldiers = state.optInt("soldiers", 0);
+        int turtles = state.optInt("turtles", 0);
+        ZoneCollectibles.Zone z = ZoneCollectibles.find(state);
+
+        // 1. Live Current Zone Section
+        String zHeader = z != null ? ("Zona actual: " + z.name)
+                : ("world".equals(state.optString("mode")) ? "Zona actual: Mapa del Mundo" : "Zona actual: " + state.optString("loc", "-"));
+        label(c, zHeader, in.left, y + 32 * u, 27 * u, 0xFFA8FFD0, Paint.Align.LEFT);
+        divider(c, in, y + 44 * u, u);
+        y += 54 * u;
+
+        if (z == null) {
+            String msg = "world".equals(state.optString("mode"))
+                    ? "Al entrar en cualquier ciudad, edificio o mazmorra aparecerán aquí automáticamente sus carteles, soldados, materias y armas clave."
+                    : "No hay coleccionables únicos registrados en esta sala concreta. Revisa abajo tu progreso global de Carteles y Soldados.";
+            for (String ln : wrap(msg, 23 * u, in.width() - 12 * u)) {
+                label(c, ln, in.left + 6 * u, y + 22 * u, 23 * u, LIGHT, Paint.Align.LEFT);
+                y += 30 * u;
+            }
+            y += 14 * u;
+        } else {
+            for (ZoneCollectibles.Collectible col : z.items) {
+                int st = ZoneCollectibles.status(col, state, mats, items);
+                y = drawCollectibleRow(c, in, y, u, col, st, soldiers);
+            }
+            y += 12 * u;
+        }
+
+        // 2. Global Turtle's Paradise Flyers (6/6 exact live bitmask from savemap 0x0D66)
+        int tGot = Integer.bitCount(turtles & 0x3F);
+        label(c, "Carteles El Paraíso de las Tortugas", in.left, y + 32 * u, 27 * u, GOLD, Paint.Align.LEFT);
+        label(c, tGot + " / 6", in.right, y + 32 * u, 27 * u, tGot >= 6 ? 0xFF7CE8A8 : GOLD, Paint.Align.RIGHT);
+        divider(c, in, y + 44 * u, u);
+        y += 54 * u;
+        for (ZoneCollectibles.Collectible tf : ZoneCollectibles.TURTLE_FLYERS) {
+            int st = ZoneCollectibles.status(tf, state, mats, items);
+            y = drawCollectibleRow(c, in, y, u, tf, st, soldiers);
+        }
+        y += 12 * u;
+
+        // 3. Global 1/35 Soldiers & Gold Saucer Curios
+        label(c, "Soldados 1/35 y coleccionables de vitrina", in.left, y + 32 * u, 27 * u, 0xFF80C8FF, Paint.Align.LEFT);
+        divider(c, in, y + 44 * u, u);
+        y += 54 * u;
+        y = drawGuideCard(c, in, y, u, "Tu progreso de figuras y premios", new String[]{
+            "Soldados 1/35 en inventario: " + soldiers + "  (Edificio Shinra P64, Junon Superior y Speed Square en Gold Saucer)",
+            "Súper Barredora: " + (items.contains(96) ? "✓ Conseguida" : "Pendiente (Speed Square, Gold Saucer)"),
+            "Hoja Masamune: " + (items.contains(97) ? "✓ Conseguida" : "Pendiente (Speed Square, Gold Saucer)")
+        }, 0xFF14244C, 0xFF80C8FF, true);
+        return y + 10 * u;
+    }
+
+    private float drawCollectibleRow(Canvas c, RectF in, float y, float u, ZoneCollectibles.Collectible col, int st, int soldiers) {
+        List<String> wLines = wrap(col.where, 21 * u, in.width() - 48 * u);
+        float rowH = 38 * u + wLines.size() * 27 * u + 12 * u;
+        RectF card = new RectF(in.left, y, in.right, y + rowH);
+        fill.setShader(null);
+        fill.setColor(st == 1 ? 0xFF102A24 : (col.missable ? 0xFF341E14 : 0xFF142248));
+        c.drawRoundRect(card, 10 * u, 10 * u, fill);
+        stroke.setColor(st == 1 ? 0x607CE8A8 : (col.missable ? 0x80FFB050 : 0x558FB4E8));
+        stroke.setStrokeWidth(1.5f * u);
+        c.drawRoundRect(card, 10 * u, 10 * u, stroke);
+
+        String badge;
+        int bCol;
+        if (st == 1) { badge = "✓ Obtenido"; bCol = 0xFF7CE8A8; }
+        else if (col.kind == ZoneCollectibles.K_SOLDIER) { badge = "Tienes: " + soldiers; bCol = 0xFF80D0FF; }
+        else if (col.missable) { badge = "¡PERDIBLE!"; bCol = 0xFFFFB060; }
+        else if (st == 0) { badge = "★ Pendiente"; bCol = GOLD; }
+        else { badge = "• Destacado"; bCol = 0xFFB8D8FF; }
+
+        float bw = measure(badge, 19 * u) + 14 * u;
+        label(c, badge, card.right - 12 * u, card.top + 29 * u, 19 * u, bCol, Paint.Align.RIGHT);
+        String icon = st == 1 ? "✓ " : "★ ";
+        fitLabel(c, icon + col.name, card.left + 12 * u, card.top + 30 * u, 24 * u, card.width() - bw - 28 * u,
+                st == 1 ? 0xFF98E8B8 : WHITE, Paint.Align.LEFT);
+        float wy = card.top + 56 * u;
+        for (String wl : wLines) {
+            label(c, wl, card.left + 26 * u, wy, 21 * u, st == 1 ? DIM : LIGHT, Paint.Align.LEFT);
+            wy += 27 * u;
+        }
+        return y + rowH + 8 * u;
     }
 
     private float drawStoryGuide(Canvas c, RectF in, float y, float u) {
@@ -3646,6 +3756,10 @@ public class CompanionView extends View {
                 } else if (!dragMoved && tacticalMode && !goalStripBox.isEmpty() && goalStripBox.contains(x, y)) {
                     Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
                     tab = 1; guideSub = 0; storyManualIdx = -1; scroll[V_GUIDE] = 0;
+                    prefs.edit().putInt("tab", tab).apply();
+                } else if (!dragMoved && tacticalMode && !zoneStripBox.isEmpty() && zoneStripBox.contains(x, y)) {
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    tab = 1; guideSub = 1; scroll[V_GUIDE] = 0;
                     prefs.edit().putInt("tab", tab).apply();
                 } else if (!dragMoved && tacticalMode && shownView == V_GUIDE && checkGuideSubTap(x, y)) {
                     // handled
