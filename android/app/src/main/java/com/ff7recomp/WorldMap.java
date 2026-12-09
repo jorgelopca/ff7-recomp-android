@@ -24,8 +24,10 @@ final class WorldMap {
     private static final int W = 9 * 4 * PX, H = 7 * 4 * PX;    // 576 x 448
     private static final int BLOCK = 0xB800;
     private static final int VERSION = 1;                       // bump to redraw cached maps
+    private static final int POI_VERSION = 1;
 
     private static volatile Bitmap cached;
+    private static volatile float[] cachedPois;
 
     private WorldMap() {}
 
@@ -179,6 +181,153 @@ final class WorldMap {
             }
         }
         return out.toByteArray();
+    }
+
+    /**
+     * Autocalibra cada POI de ChocoboGuide contra los triángulos reales de data/wm/wm0.map
+     * (entradas con script>=3, pantano type==7, desierto type==24, cráter type==27, huellas
+     * isChocobo==1 e islas por locationId) para que coincidan al píxel con el marcador del jugador.
+     */
+    static float[] calibratePois(File filesDir, File gameDir) {
+        if (cachedPois != null) return cachedPois;
+        synchronized (WorldMap.class) {
+            if (cachedPois != null) return cachedPois;
+            ChocoboGuide.Poi[] pois = ChocoboGuide.MAP_POIS;
+            int n = pois.length;
+            File cache = new File(filesDir, "worldmap-pois-v" + POI_VERSION + "-" + n + ".txt");
+            if (cache.isFile()) {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader(cache))) {
+                    float[] loaded = new float[n * 2];
+                    int got = 0;
+                    for (String line; (line = br.readLine()) != null && got < n; ) {
+                        String[] sp = line.trim().split(",");
+                        if (sp.length == 2) {
+                            loaded[got * 2] = Float.parseFloat(sp[0]);
+                            loaded[got * 2 + 1] = Float.parseFloat(sp[1]);
+                            got++;
+                        }
+                    }
+                    if (got == n) { cachedPois = loaded; return cachedPois; }
+                } catch (Exception ignored) { }
+            }
+            float[] out = new float[n * 2];
+            for (int i = 0; i < n; i++) { out[i * 2] = pois[i].nx; out[i * 2 + 1] = pois[i].nz; }
+            File mapFile = new File(gameDir, "data/wm/wm0.map");
+            if (!mapFile.isFile()) { cachedPois = out; return out; }
+            try {
+                double[] swamp = new double[3], desert = new double[3], crater = new double[3];
+                double[] cactus = new double[3], goblin = new double[3], round = new double[3];
+                java.util.ArrayList<double[]> scripts = new java.util.ArrayList<>();
+                java.util.ArrayList<double[]> chocos = new java.util.ArrayList<>();
+                byte[] blk = new byte[BLOCK];
+                try (RandomAccessFile f = new RandomAccessFile(mapFile, "r")) {
+                    for (int b = 0; b < 63; b++) {
+                        f.seek((long) b * BLOCK);
+                        f.readFully(blk);
+                        int bx = b % 9, bz = b / 9;
+                        for (int mi = 0; mi < 16; mi++) {
+                            int off = le32(blk, 4 * mi), size = le32(blk, off);
+                            byte[] m = lzs(blk, off + 4, Math.min(size, BLOCK - off - 4));
+                            if (m.length < 4) continue;
+                            int nt = le16(m, 0), nv = le16(m, 2), vo = 4 + nt * 12;
+                            if (vo + nv * 8 > m.length) continue;
+                            float ox = (bx * 4 + (mi % 4)) * 8192f;
+                            float oz = (bz * 4 + (mi / 4)) * 8192f;
+                            for (int t = 0; t < nt; t++) {
+                                int p = 4 + 12 * t;
+                                int a = m[p] & 0xFF, bv = m[p + 1] & 0xFF, cv = m[p + 2] & 0xFF;
+                                if (a >= nv || bv >= nv || cv >= nv) continue;
+                                int flag = m[p + 3] & 0xFF;
+                                int type = flag & 31;
+                                int script = (flag >> 5) & 7;
+                                int ids = le16(m, p + 10);
+                                int locId = (ids >> 9) & 0x1F;
+                                boolean isChoco = (ids & 0x8000) != 0;
+                                double cx = (ox + (s16(m, vo + 8 * a) + s16(m, vo + 8 * bv) + s16(m, vo + 8 * cv)) / 3.0) / WORLD_W;
+                                double cz = (oz + (s16(m, vo + 8 * a + 4) + s16(m, vo + 8 * bv + 4) + s16(m, vo + 8 * cv + 4)) / 3.0) / WORLD_H;
+                                if (type == 7) { swamp[0] += cx; swamp[1] += cz; swamp[2]++; }
+                                else if (type == 24) { desert[0] += cx; desert[1] += cz; desert[2]++; }
+                                else if (type == 27) { crater[0] += cx; crater[1] += cz; crater[2]++; }
+                                if (type != 3 && type != 26) {
+                                    if (locId == 14) { cactus[0] += cx; cactus[1] += cz; cactus[2]++; }
+                                    else if (locId == 15) { goblin[0] += cx; goblin[1] += cz; goblin[2]++; }
+                                    else if (locId == 16) { round[0] += cx; round[1] += cz; round[2]++; }
+                                }
+                                if (isChoco) addCluster(chocos, cx, cz, 0.035);
+                                if (script >= 3) addCluster(scripts, cx, cz, 0.018);
+                            }
+                        }
+                    }
+                }
+                // Direct single-feature snaps
+                for (int i = 0; i < n; i++) {
+                    double[] src = null;
+                    switch (pois[i].snap) {
+                        case ChocoboGuide.SNAP_SWAMP: src = swamp; break;
+                        case ChocoboGuide.SNAP_DESERT: src = desert; break;
+                        case ChocoboGuide.SNAP_CRATER: src = crater; break;
+                        case ChocoboGuide.SNAP_REG_CACTUS: src = cactus; break;
+                        case ChocoboGuide.SNAP_REG_GOBLIN: src = goblin; break;
+                        case ChocoboGuide.SNAP_REG_ROUND: src = round; break;
+                        default: break;
+                    }
+                    if (src != null && src[2] > 0) {
+                        out[i * 2] = (float) (src[0] / src[2]);
+                        out[i * 2 + 1] = (float) (src[1] / src[2]);
+                    }
+                }
+                // Greedy closest-pair 1-to-1 snap for entrance triggers (script>=3) and Chocobo tracks
+                snapClusters(pois, out, scripts, ChocoboGuide.SNAP_SCRIPT, 0.065);
+                snapClusters(pois, out, chocos, ChocoboGuide.SNAP_CHOCOBO, 0.090);
+
+                try (java.io.FileWriter fw = new java.io.FileWriter(cache)) {
+                    for (int i = 0; i < n; i++) fw.write(out[i * 2] + "," + out[i * 2 + 1] + "\n");
+                } catch (Exception ignored) { }
+                Log.i(TAG, "Calibrated " + n + " POIs against wm0.map (" + scripts.size() + " entrances, " + chocos.size() + " chocobo tracks)");
+            } catch (Exception e) {
+                Log.w(TAG, "calibratePois: " + e);
+            }
+            cachedPois = out;
+            return out;
+        }
+    }
+
+    private static void addCluster(java.util.ArrayList<double[]> list, double cx, double cz, double rad) {
+        double r2 = rad * rad;
+        for (double[] cl : list) {
+            double dx = cl[0] / cl[2] - cx, dz = cl[1] / cl[2] - cz;
+            if (dx * dx + dz * dz <= r2) { cl[0] += cx; cl[1] += cz; cl[2] += 1.0; return; }
+        }
+        list.add(new double[]{ cx, cz, 1.0 });
+    }
+
+    private static void snapClusters(ChocoboGuide.Poi[] pois, float[] out, java.util.ArrayList<double[]> clusters,
+                                     int snapMode, double maxDist) {
+        if (clusters.isEmpty()) return;
+        boolean[] poiDone = new boolean[pois.length];
+        boolean[] clUsed = new boolean[clusters.size()];
+        double maxD2 = maxDist * maxDist;
+        while (true) {
+            int bestP = -1, bestC = -1;
+            double bestD2 = maxD2;
+            for (int i = 0; i < pois.length; i++) {
+                if (poiDone[i] || pois[i].snap != snapMode) continue;
+                for (int j = 0; j < clusters.size(); j++) {
+                    if (clUsed[j]) continue;
+                    double[] cl = clusters.get(j);
+                    double dx = cl[0] / cl[2] - pois[i].nx;
+                    double dz = cl[1] / cl[2] - pois[i].nz;
+                    double d2 = dx * dx + dz * dz;
+                    if (d2 < bestD2) { bestD2 = d2; bestP = i; bestC = j; }
+                }
+            }
+            if (bestP < 0) break;
+            double[] cl = clusters.get(bestC);
+            out[bestP * 2] = (float) (cl[0] / cl[2]);
+            out[bestP * 2 + 1] = (float) (cl[1] / cl[2]);
+            poiDone[bestP] = true;
+            clUsed[bestC] = true;
+        }
     }
 
     private static int le32(byte[] b, int o) {

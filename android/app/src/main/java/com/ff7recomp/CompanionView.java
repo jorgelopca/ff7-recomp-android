@@ -63,6 +63,7 @@ public class CompanionView extends View {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint emoji = new Paint(Paint.ANTI_ALIAS_FLAG);
     private volatile android.graphics.Bitmap worldMap;   // WorldMap: drawn from the game files
+    private volatile float[] poiCoords;                  // WorldMap: POIs snapped to real wm0.map triangles
     private final Paint mapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile android.graphics.Bitmap[] portraits;   // Portraits: from the game files
     private final RectF r = new RectF();
@@ -383,6 +384,8 @@ public class CompanionView extends View {
             if (gameFont == null) gameFont = gf;   // unless a mod's came first (#129)
             postInvalidate();
             worldMap = WorldMap.get(app.getFilesDir(), game);
+            postInvalidate();
+            poiCoords = WorldMap.calibratePois(app.getFilesDir(), game);
             postInvalidate();
         }, "world-map").start();
     }
@@ -2390,13 +2393,17 @@ public class CompanionView extends View {
         c.clipRect(frame);
         c.drawBitmap(map, src, dst, mapPaint);
         if (tacticalMode && mapLayerMask != 0) {
-            // Draw visible POI pins with smart collision-avoiding labels
+            // Draw visible POI pins with smart collision-avoiding labels (snapped to real wm0.map)
             List<RectF> placed = new ArrayList<>();
             float lsz = (mapZoom > 1.5f ? 17f : 15.5f) * u, lh = (mapZoom > 1.5f ? 21f : 19f) * u;
-            for (ChocoboGuide.Poi p : ChocoboGuide.MAP_POIS) {
+            float[] pc = poiCoords;
+            for (int pi = 0; pi < ChocoboGuide.MAP_POIS.length; pi++) {
+                ChocoboGuide.Poi p = ChocoboGuide.MAP_POIS[pi];
                 if ((mapLayerMask & (1 << p.layer)) == 0) continue;
-                float px = mapX(dst, Math.round(p.nx * WorldMap.WORLD_W), cx0, cx1);
-                float py = mapY(dst, Math.round(p.nz * WorldMap.WORLD_H), cz0, cz1);
+                float pnx = (pc != null && pi * 2 + 1 < pc.length) ? pc[pi * 2] : p.nx;
+                float pnz = (pc != null && pi * 2 + 1 < pc.length) ? pc[pi * 2 + 1] : p.nz;
+                float px = mapX(dst, Math.round(pnx * WorldMap.WORLD_W), cx0, cx1);
+                float py = mapY(dst, Math.round(pnz * WorldMap.WORLD_H), cz0, cz1);
                 if (px < frame.left - 8 * u || px > frame.right + 8 * u || py < frame.top - 8 * u || py > frame.bottom + 8 * u) continue;
                 int lc = ChocoboGuide.LAYER_COLORS[p.layer];
                 // Pin dot
