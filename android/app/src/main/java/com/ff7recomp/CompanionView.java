@@ -280,6 +280,15 @@ public class CompanionView extends View {
     // Tactical Mode: World Map 4 independent layers (bitmask: 0=Ciudades, 1=Mazmorras, 2=Chocobos, 3=Secretos)
     private int mapLayerMask = 0b1011;   // Ciudades + Mazmorras + Secretos ON by default
     private final RectF[] mapLayerBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
+    // World Map zoom & pan (pinch, 1-finger pan, double-tap, and +/-/1x buttons)
+    private float mapZoom = 1f, mapPanX = 0f, mapPanY = 0f;
+    private final RectF mapViewport = new RectF();
+    private final RectF mapZoomInBox = new RectF(), mapZoomOutBox = new RectF(), mapZoomResetBox = new RectF();
+    private boolean mapPinching, mapPanning;
+    private float mapPinchDist0, mapPinchZoom0, mapPinchMidX, mapPinchMidY;
+    private float mapPanDragX0, mapPanDragY0, mapPanStartX, mapPanStartY;
+    private long mapLastTapMs;
+    private float mapLastTapX, mapLastTapY;
 
     // Pixel Guide (a game guide app, requested in the comments): a book at the top right opens
     // it here on the bottom screen; when it is not installed the book offers to install it.
@@ -512,6 +521,10 @@ public class CompanionView extends View {
         nt2BtnBox.setEmpty();
         goalStripBox.setEmpty();
         for (RectF lb : mapLayerBoxes) lb.setEmpty();
+        mapViewport.setEmpty();
+        mapZoomInBox.setEmpty();
+        mapZoomOutBox.setEmpty();
+        mapZoomResetBox.setEmpty();
         if (state.optInt("ready") != 1) {
             fill.setColor(Color.BLACK);
             c.drawRect(0, 0, W, H, fill);      // blank until a game is under way (companion.cpp)
@@ -1461,35 +1474,36 @@ public class CompanionView extends View {
         if (list.size() == 1) {
             int hp = e.optInt("hp");
             double f = (double) hp / maxHp;
-            int pct = hpPct(hp, maxHp);
-            String ptxt = pct + "%";
-            float psz = (compact ? 22 : 26) * u;
-            float pw = measure("100%", psz) + 8 * u;
+            String hpTxt = grouped(hp) + " / " + grouped(maxHp);
+            float psz = (compact ? 19 : 23) * u;
+            float maxTxtW = (rr - rx) * 0.62f;
+            float pw = Math.min(maxTxtW, measure(hpTxt, psz)) + 8 * u;
             bar(c, rx, hy + 6 * u, Math.max(20 * u, rr - rx - pw), (compact ? 12 : 14) * u, f, enemyBarHi(f), enemyBarLo(f));
             int pcol = hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : (f <= 0.50 ? LOW : WHITE));
-            label(c, ptxt, rr, hy + (compact ? 19 : 22) * u, psz, pcol, Paint.Align.RIGHT);
+            fitLabel(c, hpTxt, rr, hy + (compact ? 18 : 21) * u, psz, maxTxtW, pcol, Paint.Align.RIGHT);
         } else {
-            // Compact 2-column mini HP bars: A [===] 100% | B [== ] 45%
+            // Compact 2-column mini HP bars with exact numeric HP: A [===] 1,250 | B [== ] 420
             float colGap = 8 * u;
             float colW = (rr - rx - colGap) / 2f;
             float rowStep = (compact ? 28 : 30) * u;
-            float psz = (compact ? 18 : 20) * u;
-            float pctW = measure("100%", psz) + 4 * u;
-            float letW = (compact ? 18 : 20) * u;
+            float psz = (compact ? 17 : 19) * u;
+            float letW = (compact ? 16 : 18) * u;
             for (int i = 0; i < list.size(); i++) {
                 JSONObject one = list.get(i);
                 int hp = one.optInt("hp"), mhp = Math.max(1, one.optInt("mhp"));
                 double f = (double) hp / mhp;
-                int pct = hpPct(hp, mhp);
+                String htxt = grouped(hp);
+                float maxNumW = colW * 0.52f;
+                float numW = Math.min(maxNumW, measure(htxt, psz)) + 5 * u;
                 int col = i % 2, row = i / 2;
                 float cx0 = rx + col * (colW + colGap);
                 float cx1 = cx0 + colW;
                 float cy = hy + row * rowStep;
                 label(c, String.valueOf((char) ('A' + i)), cx0, cy + 17 * u, psz, hp > 0 ? LABEL : DIM, Paint.Align.LEFT);
-                float barL = cx0 + letW, barW = Math.max(14 * u, cx1 - barL - pctW);
+                float barL = cx0 + letW, barW = Math.max(14 * u, cx1 - barL - numW);
                 bar(c, barL, cy + 6 * u, barW, 9 * u, f, enemyBarHi(f), enemyBarLo(f));
                 int pcol = hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : (f <= 0.50 ? LOW : WHITE));
-                label(c, pct + "%", cx1, cy + 17 * u, psz, pcol, Paint.Align.RIGHT);
+                fitLabel(c, htxt, cx1, cy + 17 * u, psz, maxNumW, pcol, Paint.Align.RIGHT);
             }
         }
 
@@ -1656,22 +1670,25 @@ public class CompanionView extends View {
         if (list.size() == 1) {
             int hp = e.optInt("hp");
             double f = (double) hp / mhp0;
-            int pct = hpPct(hp, mhp0);
-            float pwTxt = measure("100%", 28 * u) + 10 * u;
+            String hpTxt = grouped(hp) + " / " + grouped(mhp0);
+            float maxTxtW = (rr - rx) * 0.58f;
+            float pwTxt = Math.min(maxTxtW, measure(hpTxt, 25 * u)) + 10 * u;
             bar(c, rx, hy + 10 * u, Math.max(40 * u, rr - rx - pwTxt), 16 * u, f, enemyBarHi(f), enemyBarLo(f));
-            label(c, pct + "%", rr, hy + 26 * u, 28 * u, hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : WHITE), Paint.Align.RIGHT);
+            fitLabel(c, hpTxt, rr, hy + 25 * u, 25 * u, maxTxtW, hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : WHITE), Paint.Align.RIGHT);
         } else {
             float colGap = 12 * u, colW = (rr - rx - colGap) / 2f;
-            float pctW = measure("100%", 22 * u) + 6 * u;
             for (int i = 0; i < list.size(); i++) {
                 JSONObject one = list.get(i);
                 int hp = one.optInt("hp"), mhp = Math.max(1, one.optInt("mhp"));
                 double f = (double) hp / mhp;
+                String hpTxt = grouped(hp) + "/" + grouped(mhp);
+                float maxTxtW = colW * 0.60f;
+                float txtW = Math.min(maxTxtW, measure(hpTxt, 19 * u)) + 6 * u;
                 int col = i % 2, row = i / 2;
                 float cx0 = rx + col * (colW + colGap), cx1 = cx0 + colW, cy = hy + row * 32 * u;
-                label(c, String.valueOf((char) ('A' + i)), cx0, cy + 20 * u, 22 * u, hp > 0 ? LABEL : DIM, Paint.Align.LEFT);
-                bar(c, cx0 + 24 * u, cy + 8 * u, Math.max(20 * u, cx1 - cx0 - 24 * u - pctW), 11 * u, f, enemyBarHi(f), enemyBarLo(f));
-                label(c, hpPct(hp, mhp) + "%", cx1, cy + 20 * u, 22 * u, hp <= 0 ? DIM : WHITE, Paint.Align.RIGHT);
+                label(c, String.valueOf((char) ('A' + i)), cx0, cy + 20 * u, 21 * u, hp > 0 ? LABEL : DIM, Paint.Align.LEFT);
+                bar(c, cx0 + 22 * u, cy + 8 * u, Math.max(20 * u, cx1 - cx0 - 22 * u - txtW), 11 * u, f, enemyBarHi(f), enemyBarLo(f));
+                fitLabel(c, hpTxt, cx1, cy + 20 * u, 19 * u, maxTxtW, hp <= 0 ? DIM : WHITE, Paint.Align.RIGHT);
             }
         }
 
@@ -2353,23 +2370,34 @@ public class CompanionView extends View {
         float cw = (cx1 - cx0) * WorldMap.WORLD_W, ch = (cz1 - cz0) * WorldMap.WORLD_H;
         float mw = mapArea.width(), mh = mw * ch / cw;
         if (mh > mapArea.height()) { mh = mapArea.height(); mw = mh * cw / ch; }
-        RectF dst = new RectF(mapArea.centerX() - mw / 2, mapArea.centerY() - mh / 2,
+        RectF frame = new RectF(mapArea.centerX() - mw / 2, mapArea.centerY() - mh / 2,
                 mapArea.centerX() + mw / 2, mapArea.centerY() + mh / 2);
+        mapViewport.set(frame);
+
+        // Apply zoom (1.0x .. 4.0x) and clamped pan inside frame
+        mapZoom = Math.max(1f, Math.min(4f, mapZoom));
+        float zw = frame.width() * mapZoom, zh = frame.height() * mapZoom;
+        float maxPanX = Math.max(0f, (zw - frame.width()) / 2f);
+        float maxPanY = Math.max(0f, (zh - frame.height()) / 2f);
+        mapPanX = Math.max(-maxPanX, Math.min(maxPanX, mapPanX));
+        mapPanY = Math.max(-maxPanY, Math.min(maxPanY, mapPanY));
+        RectF dst = new RectF(frame.centerX() - zw / 2f + mapPanX, frame.centerY() - zh / 2f + mapPanY,
+                frame.centerX() + zw / 2f + mapPanX, frame.centerY() + zh / 2f + mapPanY);
+
         android.graphics.Rect src = new android.graphics.Rect(Math.round(cx0 * map.getWidth()), Math.round(cz0 * map.getHeight()),
                 Math.round(cx1 * map.getWidth()), Math.round(cz1 * map.getHeight()));
+        c.save();
+        c.clipRect(frame);
         c.drawBitmap(map, src, dst, mapPaint);
-        stroke.setColor(0x80FFFFFF);
-        stroke.setStrokeWidth(2 * u);
-        c.drawRect(dst, stroke);
         if (tacticalMode && mapLayerMask != 0) {
             // Draw visible POI pins with smart collision-avoiding labels
             List<RectF> placed = new ArrayList<>();
-            float lsz = 15.5f * u, lh = 19 * u;
+            float lsz = (mapZoom > 1.5f ? 17f : 15.5f) * u, lh = (mapZoom > 1.5f ? 21f : 19f) * u;
             for (ChocoboGuide.Poi p : ChocoboGuide.MAP_POIS) {
                 if ((mapLayerMask & (1 << p.layer)) == 0) continue;
                 float px = mapX(dst, Math.round(p.nx * WorldMap.WORLD_W), cx0, cx1);
                 float py = mapY(dst, Math.round(p.nz * WorldMap.WORLD_H), cz0, cz1);
-                if (px < dst.left || px > dst.right || py < dst.top || py > dst.bottom) continue;
+                if (px < frame.left - 8 * u || px > frame.right + 8 * u || py < frame.top - 8 * u || py > frame.bottom + 8 * u) continue;
                 int lc = ChocoboGuide.LAYER_COLORS[p.layer];
                 // Pin dot
                 fill.setShader(null);
@@ -2380,7 +2408,7 @@ public class CompanionView extends View {
                 stroke.setStrokeWidth(1.8f * u);
                 c.drawCircle(px, py, rad, stroke);
 
-                // Pick a non-overlapping label candidate (above, below, right, left)
+                // Pick a non-overlapping label candidate (above, below, right, left) clamped to frame
                 float lw = measure(p.label, lsz) + 9 * u;
                 float[][] cands = {
                     { px - lw / 2f, py - lh - 6 * u },
@@ -2390,8 +2418,8 @@ public class CompanionView extends View {
                 };
                 RectF best = null;
                 for (float[] cd : cands) {
-                    float lx = Math.max(dst.left + 3 * u, Math.min(dst.right - lw - 3 * u, cd[0]));
-                    float ly = Math.max(dst.top + 3 * u, Math.min(dst.bottom - lh - 3 * u, cd[1]));
+                    float lx = Math.max(frame.left + 3 * u, Math.min(frame.right - lw - 3 * u, cd[0]));
+                    float ly = Math.max(frame.top + 3 * u, Math.min(frame.bottom - lh - 3 * u, cd[1]));
                     RectF cand = new RectF(lx, ly, lx + lw, ly + lh);
                     boolean hit = false;
                     for (RectF prev : placed) {
@@ -2444,13 +2472,42 @@ public class CompanionView extends View {
             if (state.has("wx")) postInvalidateDelayed(50);   // keep the marker pulsing
             legend.add(0, "● You" + (state.has("wx") ? "" : " (last visit)"));
         }
+        c.restore();
+        stroke.setColor(0x80FFFFFF);
+        stroke.setStrokeWidth(2 * u);
+        c.drawRect(frame, stroke);
+        // Floating zoom controls (+ / - / 1x) at bottom-right of map frame
+        float zb = 44 * u, zgap = 6 * u, zr = frame.right - 10 * u, zbot = frame.bottom - 10 * u;
+        mapZoomInBox.set(zr - zb, zbot - zb, zr, zbot);
+        mapZoomOutBox.set(mapZoomInBox.left - zgap - zb, zbot - zb, mapZoomInBox.left - zgap, zbot);
+        fill.setShader(null);
+        fill.setColor(0xCC101C38);
+        c.drawRoundRect(mapZoomInBox, 10 * u, 10 * u, fill);
+        c.drawRoundRect(mapZoomOutBox, 10 * u, 10 * u, fill);
+        stroke.setColor(0x9090B8F0);
+        stroke.setStrokeWidth(1.8f * u);
+        c.drawRoundRect(mapZoomInBox, 10 * u, 10 * u, stroke);
+        c.drawRoundRect(mapZoomOutBox, 10 * u, 10 * u, stroke);
+        label(c, "+", mapZoomInBox.centerX(), mapZoomInBox.centerY() + 10 * u, 30 * u, mapZoom < 3.99f ? WHITE : DIM, Paint.Align.CENTER);
+        label(c, "−", mapZoomOutBox.centerX(), mapZoomOutBox.centerY() + 10 * u, 30 * u, mapZoom > 1.01f ? WHITE : DIM, Paint.Align.CENTER);
+        if (mapZoom > 1.01f) {
+            String ztxt = String.format(java.util.Locale.US, "%.1f×", mapZoom);
+            float zwb = measure(ztxt, 20 * u) + 18 * u;
+            mapZoomResetBox.set(mapZoomOutBox.left - zgap - zwb, zbot - zb, mapZoomOutBox.left - zgap, zbot);
+            fill.setColor(0xCC3A2E10);
+            c.drawRoundRect(mapZoomResetBox, 10 * u, 10 * u, fill);
+            stroke.setColor(GOLD);
+            stroke.setStrokeWidth(1.8f * u);
+            c.drawRoundRect(mapZoomResetBox, 10 * u, 10 * u, stroke);
+            label(c, ztxt, mapZoomResetBox.centerX(), mapZoomResetBox.centerY() + 7 * u, 20 * u, GOLD, Paint.Align.CENTER);
+        }
         if (!legend.isEmpty()) {
             float lw = 16 * u;                         // the legend's width, to size its backing
             for (String s : legend) {
                 int sp = s.indexOf(' ');
                 lw += (s.startsWith("●") ? 26 * u : 34 * u) + measure(s.substring(sp + 1), 26 * u) + 24 * u;
             }
-            RectF box = new RectF(dst.left + 10 * u, dst.bottom - 54 * u, dst.left + 10 * u + lw, dst.bottom - 10 * u);
+            RectF box = new RectF(frame.left + 10 * u, frame.bottom - 54 * u, frame.left + 10 * u + lw, frame.bottom - 10 * u);
             fill.setShader(null);
             fill.setColor(0xB0101830);
             c.drawRoundRect(box, 12 * u, 12 * u, fill);
@@ -3466,13 +3523,78 @@ public class CompanionView extends View {
                     dragMoved = false;
                     dragY0 = y;
                     dragScroll0 = scroll[shownView];
+                    mapPanning = shownView == V_MAP && mapZoom > 1.01f && mapViewport.contains(x, y)
+                            && !mapZoomInBox.contains(x, y) && !mapZoomOutBox.contains(x, y) && !mapZoomResetBox.contains(x, y);
+                    if (mapPanning) {
+                        mapPanDragX0 = x; mapPanDragY0 = y;
+                        mapPanStartX = mapPanX; mapPanStartY = mapPanY;
+                    }
                 } else if (pressedTab < 0) {
                     tapCandidate = true;
                 }
             }
             invalidate();
             return true;
+        case MotionEvent.ACTION_POINTER_DOWN:
+            if (shownView == V_MAP && e.getPointerCount() >= 2 && !mapViewport.isEmpty()
+                    && (mapViewport.contains(e.getX(0), e.getY(0)) || mapViewport.contains(e.getX(1), e.getY(1)))) {
+                float dx = e.getX(1) - e.getX(0), dy = e.getY(1) - e.getY(0);
+                mapPinchDist0 = Math.max(20f * u, (float) Math.hypot(dx, dy));
+                mapPinchZoom0 = mapZoom;
+                mapPinchMidX = (e.getX(0) + e.getX(1)) / 2f;
+                mapPinchMidY = (e.getY(0) + e.getY(1)) / 2f;
+                mapPanStartX = mapPanX;
+                mapPanStartY = mapPanY;
+                mapPinching = true;
+                mapPanning = false;
+                dragging = false;
+                dragMoved = true;
+                return true;
+            }
+            return true;
+        case MotionEvent.ACTION_POINTER_UP:
+            if (mapPinching) {
+                mapPinching = false;
+                if (e.getPointerCount() == 2 && mapZoom > 1.01f) {
+                    int rem = e.getActionIndex() == 0 ? 1 : 0;
+                    mapPanning = true;
+                    dragging = true;
+                    dragMoved = true;
+                    mapPanDragX0 = e.getX(rem);
+                    mapPanDragY0 = e.getY(rem);
+                    mapPanStartX = mapPanX;
+                    mapPanStartY = mapPanY;
+                }
+                invalidate();
+                return true;
+            }
+            return true;
         case MotionEvent.ACTION_MOVE:
+            if (mapPinching && e.getPointerCount() >= 2) {
+                float dx = e.getX(1) - e.getX(0), dy = e.getY(1) - e.getY(0);
+                float dist = Math.max(10f, (float) Math.hypot(dx, dy));
+                float newZoom = Math.max(1f, Math.min(4f, mapPinchZoom0 * (dist / mapPinchDist0)));
+                float ratio = newZoom / Math.max(0.01f, mapPinchZoom0);
+                float midX = (e.getX(0) + e.getX(1)) / 2f;
+                float midY = (e.getY(0) + e.getY(1)) / 2f;
+                float fx = mapPinchMidX - mapViewport.centerX();
+                float fy = mapPinchMidY - mapViewport.centerY();
+                mapZoom = newZoom;
+                mapPanX = (mapPanStartX - fx) * ratio + (midX - mapViewport.centerX());
+                mapPanY = (mapPanStartY - fy) * ratio + (midY - mapViewport.centerY());
+                invalidate();
+                return true;
+            }
+            if (mapPanning) {
+                float dx = x - mapPanDragX0, dy = y - mapPanDragY0;
+                if (Math.hypot(dx, dy) > 10 * u) dragMoved = true;
+                if (dragMoved) {
+                    mapPanX = mapPanStartX + dx;
+                    mapPanY = mapPanStartY + dy;
+                    invalidate();
+                }
+                return true;
+            }
             if (dragging) {
                 float dy = y - dragY0;
                 if (Math.abs(dy) > 22 * u) dragMoved = true;
@@ -3480,6 +3602,8 @@ public class CompanionView extends View {
             }
             return true;
         case MotionEvent.ACTION_UP:
+            mapPinching = false;
+            mapPanning = false;
             if (hidePressed) {
                 hidePressed = false;
                 invalidate();
@@ -3520,7 +3644,7 @@ public class CompanionView extends View {
                     // handled
                 } else if (!dragMoved && tacticalMode && shownView == V_ITEMS && checkItemFilterTap(x, y)) {
                     // handled
-                } else if (!dragMoved && tacticalMode && shownView == V_MAP && checkMapLayerTap(x, y)) {
+                } else if (!dragMoved && shownView == V_MAP && checkMapTap(x, y, u)) {
                     // handled
                 } else if (!dragMoved && tacticalMode && shownView == V_MATERIA && checkMatSubTap(x, y)) {
                     // handled
@@ -3558,6 +3682,8 @@ public class CompanionView extends View {
             bookPressed = false;
             hidePressed = false;
             dragging = false;
+            mapPinching = false;
+            mapPanning = false;
             tapCandidate = false;
             invalidate();
             return true;
@@ -3604,14 +3730,67 @@ public class CompanionView extends View {
         return false;
     }
 
-    private boolean checkMapLayerTap(float x, float y) {
-        for (int i = 0; i < mapLayerBoxes.length; i++) {
-            if (!mapLayerBoxes[i].isEmpty() && mapLayerBoxes[i].contains(x, y)) {
+    private void setMapZoomCentered(float target) {
+        float old = Math.max(1f, mapZoom);
+        float nz = Math.max(1f, Math.min(4f, target));
+        if (nz <= 1.02f) {
+            mapZoom = 1f;
+            mapPanX = 0f;
+            mapPanY = 0f;
+        } else {
+            float ratio = nz / old;
+            mapZoom = nz;
+            mapPanX *= ratio;
+            mapPanY *= ratio;
+        }
+    }
+
+    private boolean checkMapTap(float x, float y, float u) {
+        if (!mapZoomInBox.isEmpty() && mapZoomInBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            setMapZoomCentered(mapZoom * 1.5f);
+            return true;
+        }
+        if (!mapZoomOutBox.isEmpty() && mapZoomOutBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            setMapZoomCentered(mapZoom / 1.5f);
+            return true;
+        }
+        if (!mapZoomResetBox.isEmpty() && mapZoomResetBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            setMapZoomCentered(1f);
+            return true;
+        }
+        if (tacticalMode) {
+            for (int i = 0; i < mapLayerBoxes.length; i++) {
+                if (!mapLayerBoxes[i].isEmpty() && mapLayerBoxes[i].contains(x, y)) {
+                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                    mapLayerMask ^= (1 << i);
+                    prefs.edit().putInt("map_layers", mapLayerMask).apply();
+                    return true;
+                }
+            }
+        }
+        if (!mapViewport.isEmpty() && mapViewport.contains(x, y)) {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (now - mapLastTapMs < 320 && Math.hypot(x - mapLastTapX, y - mapLastTapY) < 48 * u) {
                 Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                mapLayerMask ^= (1 << i);
-                prefs.edit().putInt("map_layers", mapLayerMask).apply();
+                mapLastTapMs = 0;
+                if (mapZoom > 1.25f) {
+                    setMapZoomCentered(1f);
+                } else {
+                    float nz = 2.5f;
+                    float fx = x - mapViewport.centerX(), fy = y - mapViewport.centerY();
+                    mapZoom = nz;
+                    mapPanX = -fx * (nz - 1f);
+                    mapPanY = -fy * (nz - 1f);
+                }
                 return true;
             }
+            mapLastTapMs = now;
+            mapLastTapX = x;
+            mapLastTapY = y;
+            return true;
         }
         return false;
     }
