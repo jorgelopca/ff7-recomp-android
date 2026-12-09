@@ -2,7 +2,8 @@ package com.ff7recomp;
 
 /**
  * Datos de cría de Chocobos (establos en vivo + guía paso a paso hasta el Chocobo Dorado)
- * y puntos de interés verificados del Mapa del Mundo (con 4 capas activables).
+ * y puntos de interés del Mapa del Mundo (con 4 capas activables y autocalibrado exacto
+ * contra los triángulos reales de data/wm/wm0.map en WorldMap.java).
  */
 final class ChocoboGuide {
     static String typeName(int t) {
@@ -49,66 +50,78 @@ final class ChocoboGuide {
     static final String[] LAYER_NAMES = { "Ciudades", "Mazmorras", "Chocobos", "Secretos" };
     static final int[] LAYER_COLORS = { 0xFF7FC8FF, 0xFFFFA858, 0xFFFFE060, 0xFFE0A8FF };
 
-    /** Puntos de interés calibrados sobre la malla real 9x7 de wm0.map (nx, nz en 0..1). */
+    // Modo de autocalibrado exacto sobre data/wm/wm0.map
+    static final int SNAP_NONE = 0;        // Coordenada fija (p.ej. submarino)
+    static final int SNAP_SCRIPT = 1;      // Entrada real de ciudad/mina/cueva (script >= 3 en wm0.map)
+    static final int SNAP_SWAMP = 2;       // Centroide exacto del pantano (type == 7)
+    static final int SNAP_DESERT = 3;      // Centroide exacto del desierto de Gold Saucer (type == 24)
+    static final int SNAP_CRATER = 4;      // Centroide exacto del Cráter Norte (type == 27)
+    static final int SNAP_CHOCOBO = 5;     // Parche exacto de huellas de chocobo (isChocobo == 1)
+    static final int SNAP_REG_CACTUS = 6;  // Isla Cactus (locationId == 14)
+    static final int SNAP_REG_GOBLIN = 7;  // Islas Duende (locationId == 15)
+    static final int SNAP_REG_ROUND = 8;   // Isla Caballeros (locationId == 16)
+
+    /** Punto de interés en el Mapa del Mundo: coordenadas base calibradas con midlmap + snap a wm0.map. */
     static final class Poi {
         final String label;
         final float nx, nz;
         final int layer;
-        Poi(String label, float nx, float nz, int layer) {
-            this.label = label; this.nx = nx; this.nz = nz; this.layer = layer;
+        final int snap;
+        Poi(String label, float nx, float nz, int layer, int snap) {
+            this.label = label; this.nx = nx; this.nz = nz; this.layer = layer; this.snap = snap;
         }
     }
 
     static final Poi[] MAP_POIS = {
         // --- Capa 0: Ciudades ---
-        new Poi("Midgar", 0.630f, 0.525f, LAYER_TOWNS),
-        new Poi("Kalm", 0.680f, 0.480f, LAYER_TOWNS),
-        new Poi("Junon", 0.585f, 0.638f, LAYER_TOWNS),
-        new Poi("Costa del Sol", 0.478f, 0.532f, LAYER_TOWNS),
-        new Poi("Corel Norte", 0.368f, 0.545f, LAYER_TOWNS),
-        new Poi("Gold Saucer", 0.398f, 0.665f, LAYER_TOWNS),
-        new Poi("Gongaga", 0.365f, 0.805f, LAYER_TOWNS),
-        new Poi("Cañón Cosmo", 0.285f, 0.745f, LAYER_TOWNS),
-        new Poi("Nibelheim", 0.305f, 0.595f, LAYER_TOWNS),
-        new Poi("Ciudad Cohete", 0.270f, 0.520f, LAYER_TOWNS),
-        new Poi("Wutai", 0.115f, 0.390f, LAYER_TOWNS),
-        new Poi("Ciudad Huesos", 0.530f, 0.395f, LAYER_TOWNS),
-        new Poi("Posada Icicle", 0.425f, 0.335f, LAYER_TOWNS),
-        new Poi("Mideel", 0.758f, 0.878f, LAYER_TOWNS),
+        new Poi("Midgar", 0.627f, 0.517f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Kalm", 0.689f, 0.485f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Junon", 0.582f, 0.667f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Costa del Sol", 0.462f, 0.541f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Corel Norte", 0.357f, 0.555f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Gold Saucer", 0.398f, 0.691f, LAYER_TOWNS, SNAP_DESERT),
+        new Poi("Gongaga", 0.345f, 0.834f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Cañón Cosmo", 0.283f, 0.776f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Nibelheim", 0.293f, 0.573f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Ciudad Cohete", 0.250f, 0.523f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Wutai", 0.076f, 0.438f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Ciudad Huesos", 0.524f, 0.363f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Posada Icicle", 0.420f, 0.271f, LAYER_TOWNS, SNAP_SCRIPT),
+        new Poi("Mideel", 0.755f, 0.927f, LAYER_TOWNS, SNAP_SCRIPT),
 
         // --- Capa 1: Mazmorras, Minas y Pantano ---
-        new Poi("Pantano (Serpiente)", 0.768f, 0.635f, LAYER_DUNGEONS),
-        new Poi("Mina Mitrilo (Este)", 0.742f, 0.672f, LAYER_DUNGEONS),
-        new Poi("Mina Mitrilo (Oeste)", 0.695f, 0.665f, LAYER_DUNGEONS),
-        new Poi("Fuerte Cóndor", 0.698f, 0.748f, LAYER_DUNGEONS),
-        new Poi("Monte Corel", 0.415f, 0.565f, LAYER_DUNGEONS),
-        new Poi("Monte Nibel", 0.315f, 0.555f, LAYER_DUNGEONS),
-        new Poi("Templo Ancianos", 0.578f, 0.805f, LAYER_DUNGEONS),
-        new Poi("Bosque / C. Olvidada", 0.542f, 0.355f, LAYER_DUNGEONS),
-        new Poi("Bosque Antiguo", 0.318f, 0.700f, LAYER_DUNGEONS),
-        new Poi("Cráter Norte", 0.445f, 0.155f, LAYER_DUNGEONS),
+        new Poi("Pantano (Serpiente)", 0.778f, 0.640f, LAYER_DUNGEONS, SNAP_SWAMP),
+        new Poi("Mina Mitrilo (Este)", 0.752f, 0.685f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Mina Mitrilo (Oeste)", 0.700f, 0.678f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Fuerte Cóndor", 0.693f, 0.771f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Monte Corel", 0.415f, 0.565f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Monte Nibel", 0.312f, 0.540f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Templo Ancianos", 0.575f, 0.841f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Bosque / C. Olvidada", 0.519f, 0.310f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Bosque Antiguo", 0.315f, 0.742f, LAYER_DUNGEONS, SNAP_SCRIPT),
+        new Poi("Cráter Norte", 0.436f, 0.086f, LAYER_DUNGEONS, SNAP_CRATER),
 
         // --- Capa 2: Chocobos (Granja, Sabio y zonas de huellas) ---
-        new Poi("Granja Chocobo", 0.822f, 0.585f, LAYER_CHOCOBO),
-        new Poi("Sabio Chocobo", 0.472f, 0.245f, LAYER_CHOCOBO),
-        new Poi("Huellas: Granja", 0.840f, 0.575f, LAYER_CHOCOBO),
-        new Poi("Huellas: Junon", 0.665f, 0.715f, LAYER_CHOCOBO),
-        new Poi("Huellas: Bueno (GS)", 0.420f, 0.620f, LAYER_CHOCOBO),
-        new Poi("Huellas: Cohete", 0.245f, 0.455f, LAYER_CHOCOBO),
-        new Poi("Huellas: Genial (Mideel)", 0.790f, 0.855f, LAYER_CHOCOBO),
-        new Poi("Huellas: Maravilloso", 0.405f, 0.365f, LAYER_CHOCOBO),
+        new Poi("Granja Chocobo", 0.828f, 0.574f, LAYER_CHOCOBO, SNAP_SCRIPT),
+        new Poi("Sabio Chocobo", 0.483f, 0.251f, LAYER_CHOCOBO, SNAP_SCRIPT),
+        new Poi("Huellas: Granja", 0.842f, 0.580f, LAYER_CHOCOBO, SNAP_CHOCOBO),
+        new Poi("Huellas: Junon", 0.665f, 0.730f, LAYER_CHOCOBO, SNAP_CHOCOBO),
+        new Poi("Huellas: Bueno (GS)", 0.415f, 0.640f, LAYER_CHOCOBO, SNAP_CHOCOBO),
+        new Poi("Huellas: Cohete", 0.235f, 0.470f, LAYER_CHOCOBO, SNAP_CHOCOBO),
+        new Poi("Huellas: Genial (Mideel)", 0.790f, 0.895f, LAYER_CHOCOBO, SNAP_CHOCOBO),
+        new Poi("Huellas: Maravilloso", 0.400f, 0.310f, LAYER_CHOCOBO, SNAP_CHOCOBO),
 
         // --- Capa 3: Secretos y Cuevas de Materia ---
-        new Poi("Cueva Hombre Dormido", 0.655f, 0.625f, LAYER_SECRETS),
-        new Poi("Casa Armero", 0.468f, 0.708f, LAYER_SECRETS),
-        new Poi("Cueva Lucrecia", 0.348f, 0.635f, LAYER_SECRETS),
-        new Poi("Avión Gelnika (Sub)", 0.485f, 0.635f, LAYER_SECRETS),
-        new Poi("Cueva PG↔PM", 0.378f, 0.465f, LAYER_SECRETS),
-        new Poi("Cueva Mímica", 0.178f, 0.562f, LAYER_SECRETS),
-        new Poi("Cueva Magia×4", 0.927f, 0.625f, LAYER_SECRETS),
-        new Poi("Isla Caballeros", 0.890f, 0.060f, LAYER_SECRETS),
-        new Poi("Islas Duende (Zeio)", 0.840f, 0.360f, LAYER_SECRETS),
-        new Poi("Isla Cactus", 0.260f, 0.955f, LAYER_SECRETS),
+        new Poi("Cueva Hombre Dormido", 0.674f, 0.587f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Casa Armero", 0.450f, 0.662f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Cueva Lucrecia", 0.327f, 0.635f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Avión Gelnika (Sub)", 0.478f, 0.645f, LAYER_SECRETS, SNAP_NONE),
+        new Poi("Cueva PG↔PM", 0.370f, 0.455f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Cueva Mímica", 0.156f, 0.550f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Cueva Magia×4", 0.943f, 0.642f, LAYER_SECRETS, SNAP_SCRIPT),
+        new Poi("Isla Caballeros", 0.860f, 0.055f, LAYER_SECRETS, SNAP_REG_ROUND),
+        new Poi("Islas Duende (Zeio)", 0.855f, 0.365f, LAYER_SECRETS, SNAP_REG_GOBLIN),
+        new Poi("Isla Cactus", 0.148f, 0.915f, LAYER_SECRETS, SNAP_REG_CACTUS),
     };
 
     private ChocoboGuide() { }
