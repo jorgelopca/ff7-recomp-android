@@ -67,7 +67,7 @@ def pin_repo(dst, url, rev, patch_dir=None):
     if patch_dir:
         full_pd = os.path.join(ROOT, patch_dir)
         for p in sorted(glob.glob(os.path.join(full_pd, "*.patch"))):
-            run(["git", "-C", dst, "apply", p])
+            run(["git", "-C", dst, "apply", "--ignore-whitespace", "--whitespace=nowarn", p])
 
 
 def prepare_deps():
