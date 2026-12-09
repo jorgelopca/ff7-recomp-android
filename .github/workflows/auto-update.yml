@@ -1,0 +1,168 @@
+name: Auto-Update from Upstream & Build APK
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force rebuild & publish even if latest tag already exists'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: auto-update-ff7
+  cancel-in-progress: false
+
+jobs:
+  sync-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork (tactical)
+        uses: actions/checkout@v4
+        with:
+          ref: tactical
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check upstream release vs fork release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          UP_JSON=$(gh api repos/bhuiyah/ff7-recomp-android/releases/latest)
+          UP_TAG=$(echo "$UP_JSON" | jq -r '.tag_name')
+          UP_NAME=$(echo "$UP_JSON" | jq -r '.name')
+          UP_APK_URL=$(echo "$UP_JSON" | jq -r '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)
+          UP_BODY=$(echo "$UP_JSON" | jq -r '.body // ""')
+
+          OUR_TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
+
+          echo "Upstream latest: $UP_TAG"
+          echo "Our latest:      ${OUR_TAG:-none}"
+
+          echo "up_tag=$UP_TAG" >> "$GITHUB_OUTPUT"
+          echo "up_name=$UP_NAME" >> "$GITHUB_OUTPUT"
+          echo "up_apk_url=$UP_APK_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "up_body<<EOF_NOTES"
+            echo "$UP_BODY"
+            echo "EOF_NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+          if [ "$UP_TAG" = "$OUR_TAG" ] && [ "$FORCE" != "true" ]; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Rebase tactical onto upstream/main
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UP_TAG: ${{ steps.check.outputs.up_tag }}
+        run: |
+          git config user.name "FF7Recomp Auto-Updater"
+          git config user.email "actions@users.noreply.github.com"
+          git remote add upstream https://github.com/bhuiyah/ff7-recomp-android.git || true
+          git fetch upstream main
+
+          BEFORE=$(git rev-parse HEAD)
+          if ! git rebase upstream/main; then
+            git rebase --abort || true
+            gh issue create \
+              --title "Auto-update conflict on ${UP_TAG}" \
+              --body "Automatic rebase of \`tactical\` onto \`bhuiyah/ff7-recomp-android\` (${UP_TAG}) encountered a merge conflict. Please rebase manually and push to \`tactical\`." \
+              || true
+            exit 1
+          fi
+          AFTER=$(git rev-parse HEAD)
+          if [ "$BEFORE" != "$AFTER" ]; then
+            git push --force-with-lease origin HEAD:tactical
+          fi
+
+      - name: Set up JDK 17
+        if: steps.check.outputs.should_build == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK, NDK, and CMake (matching build.gradle)
+        if: steps.check.outputs.should_build == 'true'
+        run: |
+          NDK_VER=$(grep -oP "ndkVersion\s+'\K[^']+" android/app/build.gradle)
+          CMAKE_VER=$(grep -oP "cmake\s*\{[^}]*version\s+'\K[^']+" android/app/build.gradle || echo "3.30.5")
+          COMPILE_SDK=$(grep -oP "compileSdk\s+\K[0-9]+" android/app/build.gradle)
+          echo "Using compileSdk=$COMPILE_SDK ndk=$NDK_VER cmake=$CMAKE_VER"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-${COMPILE_SDK}" \
+            "build-tools;${COMPILE_SDK}.0.0" \
+            "ndk;${NDK_VER}" \
+            "cmake;${CMAKE_VER}" > /dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VER}" >> "$GITHUB_ENV"
+
+      - name: Prepare minimal C++ header dependencies
+        if: steps.check.outputs.should_build == 'true'
+        run: python3 tools/ci_patch_kit.py prepare-deps
+
+      - name: Download official upstream APK and patch kit.zip
+        if: steps.check.outputs.should_build == 'true'
+        run: |
+          curl -fSL -o /tmp/official.apk "${{ steps.check.outputs.up_apk_url }}"
+          python3 tools/ci_patch_kit.py patch /tmp/official.apk
+
+      - name: Restore Android signing keystore
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE_B64" ]; then
+            echo "ERROR: DEBUG_KEYSTORE_B64 secret is not set!" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
+
+      - name: Build signed APK with Gradle
+        if: steps.check.outputs.should_build == 'true'
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --console=plain
+
+      - name: Publish GitHub Release
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UP_TAG: ${{ steps.check.outputs.up_tag }}
+          UP_BODY: ${{ steps.check.outputs.up_body }}
+        run: |
+          VER="${UP_TAG#v}"
+          OUT_APK="FF7Recomp-Tactical-${VER}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+
+          cat > /tmp/release_notes.md <<EOF
+          Actualización automática basada en **bhuiyah/ff7-recomp-android ${UP_TAG}** + **Modo Táctico / Guía (ES)** (descripciones de objetos, estados de aliados/enemigos, guía de estados, combinaciones de materias, optimizador por roles de lore con Morfo obligatorio, guía de historia con equipo recomendado, Habilidades Enemigas, Límites y Chocobos).
+
+          ---
+          ### Cambios oficiales (${UP_TAG})
+          ${UP_BODY}
+          EOF
+
+          if gh release view "$UP_TAG" >/dev/null 2>&1; then
+            gh release upload "$UP_TAG" "$OUT_APK" --clobber
+            gh release edit "$UP_TAG" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$UP_TAG" "$OUT_APK" \
+              --target tactical \
+              --title "${UP_TAG} (Modo Táctico ES)" \
+              --notes-file /tmp/release_notes.md
+          fi
