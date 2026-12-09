@@ -10,6 +10,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      custom_rev:
+        description: 'Optional 4th version digit for custom updates (e.g. 1 -> v2.0.34.1)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -35,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FORCE: ${{ inputs.force || 'false' }}
+          CUSTOM_REV: ${{ inputs.custom_rev || '' }}
         run: |
           UP_JSON=$(gh api repos/bhuiyah/ff7-recomp-android/releases/latest)
           UP_TAG=$(echo "$UP_JSON" | jq -r '.tag_name')
@@ -43,11 +49,20 @@ jobs:
           UP_BODY=$(echo "$UP_JSON" | jq -r '.body // ""')
 
           OUR_TAG=$(gh api "repos/${{ github.repository }}/releases/latest" --jq '.tag_name' 2>/dev/null || echo "")
+          OUR_BASE_TAG=$(echo "$OUR_TAG" | sed -E 's/^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1/')
+
+          if [ -n "$CUSTOM_REV" ]; then
+            PUB_TAG="${UP_TAG}.${CUSTOM_REV}"
+          else
+            PUB_TAG="$UP_TAG"
+          fi
 
           echo "Upstream latest: $UP_TAG"
-          echo "Our latest:      ${OUR_TAG:-none}"
+          echo "Our latest:      ${OUR_TAG:-none} (base: ${OUR_BASE_TAG:-none})"
+          echo "Target tag:      $PUB_TAG"
 
           echo "up_tag=$UP_TAG" >> "$GITHUB_OUTPUT"
+          echo "pub_tag=$PUB_TAG" >> "$GITHUB_OUTPUT"
           echo "up_name=$UP_NAME" >> "$GITHUB_OUTPUT"
           echo "up_apk_url=$UP_APK_URL" >> "$GITHUB_OUTPUT"
           {
@@ -56,7 +71,7 @@ jobs:
             echo "EOF_NOTES"
           } >> "$GITHUB_OUTPUT"
 
-          if [ "$UP_TAG" = "$OUR_TAG" ] && [ "$FORCE" != "true" ]; then
+          if [ "$UP_TAG" = "$OUR_BASE_TAG" ] && [ "$FORCE" != "true" ] && [ -z "$CUSTOM_REV" ]; then
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
             echo "should_build=true" >> "$GITHUB_OUTPUT"
@@ -134,7 +149,15 @@ jobs:
 
       - name: Build signed APK with Gradle
         if: steps.check.outputs.should_build == 'true'
+        env:
+          PUB_TAG: ${{ steps.check.outputs.pub_tag }}
+          CUSTOM_REV: ${{ inputs.custom_rev || '' }}
         run: |
+          if [ -n "$CUSTOM_REV" ]; then
+            PUB_VER="${PUB_TAG#v}"
+            sed -i -E "s/versionName '[^']+'/versionName '${PUB_VER}'/" android/app/build.gradle
+            echo "Transiently set versionName to ${PUB_VER} for OTA release"
+          fi
           echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
           sed -i 's/\r$//' android/gradlew
           chmod +x android/gradlew
@@ -147,27 +170,28 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           UP_TAG: ${{ steps.check.outputs.up_tag }}
+          PUB_TAG: ${{ steps.check.outputs.pub_tag }}
           UP_BODY: ${{ steps.check.outputs.up_body }}
         run: |
-          VER="${UP_TAG#v}"
+          VER="${PUB_TAG#v}"
           OUT_APK="FF7Recomp-Tactical-${VER}.apk"
           cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
 
           cat > /tmp/release_notes.md <<EOF
-          Actualización automática basada en **bhuiyah/ff7-recomp-android ${UP_TAG}** + **Modo Táctico / Guía (ES)** (descripciones de objetos, estados de aliados/enemigos, guía de estados, combinaciones de materias, optimizador por roles de lore con Morfo obligatorio, guía de historia con equipo recomendado, Habilidades Enemigas, Límites y Chocobos).
+          Actualización basada en **bhuiyah/ff7-recomp-android ${UP_TAG}** + **Modo Táctico / Guía (ES)** (interfaz de combate compacta con renders del bestiario, PG en porcentaje, ficha de enemigo al tocar, descripciones de objetos, estados de aliados/enemigos, optimizador por roles de lore con Morfo obligatorio, guía de historia, Habilidades Enemigas, Límites y Chocobos).
 
           ---
           ### Cambios oficiales (${UP_TAG})
           ${UP_BODY}
           EOF
 
-          if gh release view "$UP_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$UP_TAG" "$OUT_APK" --repo "$GH_REPO" --clobber
-            gh release edit "$UP_TAG" --repo "$GH_REPO" --notes-file /tmp/release_notes.md
+          if gh release view "$PUB_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$PUB_TAG" "$OUT_APK" --repo "$GH_REPO" --clobber
+            gh release edit "$PUB_TAG" --repo "$GH_REPO" --notes-file /tmp/release_notes.md
           else
-            gh release create "$UP_TAG" "$OUT_APK" \
+            gh release create "$PUB_TAG" "$OUT_APK" \
               --repo "$GH_REPO" \
               --target tactical \
-              --title "${UP_TAG} (Modo Táctico ES)" \
+              --title "${PUB_TAG} (Modo Táctico ES)" \
               --notes-file /tmp/release_notes.md
           fi
