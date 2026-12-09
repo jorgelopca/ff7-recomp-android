@@ -30,7 +30,7 @@ import org.json.JSONObject;
  */
 final class Updater {
     private static final String TAG = "FF7Update";
-    static final String REPO = "bhuiyah/ff7-recomp-android";
+    static final String REPO = "jorgelopca/ff7-recomp-android";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases?per_page=10";
     static final String ACTION_DONE = "com.ff7recomp.UPDATE_INSTALLED";
 
