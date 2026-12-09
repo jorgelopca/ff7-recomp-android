@@ -270,14 +270,16 @@ public class CompanionView extends View {
     private int storyManualIdx = -1;   // -1 = follow live Game Moment
     private final RectF[] guideSubBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
     private final RectF storyPrevBox = new RectF(), storyNextBox = new RectF(), storyNowBox = new RectF();
+    private final RectF nt2BtnBox = new RectF();
+    private boolean nt2On = true;
     private final RectF goalStripBox = new RectF();
     // Tactical Mode: Items filter (Todos / Consumibles / Equipo / Clave)
     private static final String[] ITEM_FILTERS = { "Todos", "Consumibles", "Equipo", "Clave" };
     private int itemFilter = 0;
     private final RectF[] itemFilterBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
-    // Tactical Mode: World Map POIs toggle
-    private boolean mapPoisOn = true;
-    private final RectF mapPoiBtnBox = new RectF();
+    // Tactical Mode: World Map 4 independent layers (bitmask: 0=Ciudades, 1=Mazmorras, 2=Chocobos, 3=Secretos)
+    private int mapLayerMask = 0b1011;   // Ciudades + Mazmorras + Secretos ON by default
+    private final RectF[] mapLayerBoxes = { new RectF(), new RectF(), new RectF(), new RectF() };
 
     // Pixel Guide (a game guide app, requested in the comments): a book at the top right opens
     // it here on the bottom screen; when it is not installed the book offers to install it.
@@ -362,6 +364,8 @@ public class CompanionView extends View {
         prefs = c.getSharedPreferences("companion", Context.MODE_PRIVATE);
         tab = Math.max(0, Math.min(TABS_ES.length - 1, prefs.getInt("tab", 0)));
         wide = prefs.getBoolean("wide", false);
+        mapLayerMask = prefs.getInt("map_layers", 0b1011);
+        nt2On = prefs.getBoolean("nt2_guide", true);
         final Context app = c.getApplicationContext();
         new Thread(() -> {
             java.io.File game = new java.io.File(Storage.root(app), "game");
@@ -505,8 +509,9 @@ public class CompanionView extends View {
         storyPrevBox.setEmpty();
         storyNextBox.setEmpty();
         storyNowBox.setEmpty();
+        nt2BtnBox.setEmpty();
         goalStripBox.setEmpty();
-        mapPoiBtnBox.setEmpty();
+        for (RectF lb : mapLayerBoxes) lb.setEmpty();
         if (state.optInt("ready") != 1) {
             fill.setColor(Color.BLACK);
             c.drawRect(0, 0, W, H, fill);      // blank until a game is under way (companion.cpp)
@@ -1994,30 +1999,45 @@ public class CompanionView extends View {
         label(c, "▶", storyNextBox.centerX(), storyNextBox.centerY() + 9 * u, 24 * u,
                 idx < StoryGuide.CHAPTERS.length - 1 ? WHITE : DIM, Paint.Align.CENTER);
         float midL = storyPrevBox.right + gap, midR = storyNextBox.left - gap;
+        // Toggle pill for New Threat 2.0 notes
+        String ntTxt = nt2On ? "NT 2.0: ON" : "NT 2.0: OFF";
+        float ntw = measure(ntTxt, 20 * u) + 20 * u;
+        nt2BtnBox.set(midR - ntw, y + 4 * u, midR, y + 4 * u + bh);
+        fill.setColor(nt2On ? 0xFF3E1C5A : 0xFF1A2038);
+        c.drawRoundRect(nt2BtnBox, 10 * u, 10 * u, fill);
+        stroke.setColor(nt2On ? 0xFFE09EFF : 0x50FFFFFF);
+        stroke.setStrokeWidth(1.5f * u);
+        c.drawRoundRect(nt2BtnBox, 10 * u, 10 * u, stroke);
+        label(c, ntTxt, nt2BtnBox.centerX(), nt2BtnBox.centerY() + 7 * u, 20 * u, nt2On ? 0xFFF0C8FF : DIM, Paint.Align.CENTER);
+        midR = nt2BtnBox.left - gap;
         if (storyManualIdx >= 0 && storyManualIdx != curIdx) {
-            float aw = 104 * u;
+            float aw = 96 * u;
             storyNowBox.set(midR - aw, y + 4 * u, midR, y + 4 * u + bh);
             fill.setColor(0xFF4A3A10);
             c.drawRoundRect(storyNowBox, 10 * u, 10 * u, fill);
             stroke.setColor(GOLD);
             stroke.setStrokeWidth(1.5f * u);
             c.drawRoundRect(storyNowBox, 10 * u, 10 * u, stroke);
-            label(c, "Actual", storyNowBox.centerX(), storyNowBox.centerY() + 8 * u, 21 * u, GOLD, Paint.Align.CENTER);
+            label(c, "Actual", storyNowBox.centerX(), storyNowBox.centerY() + 8 * u, 20 * u, GOLD, Paint.Align.CENTER);
             midR = storyNowBox.left - gap;
         }
         String chTitle = (idx + 1) + "/" + StoryGuide.CHAPTERS.length + " · " + ch.title;
-        fitLabel(c, chTitle, (midL + midR) / 2f, y + 34 * u, 27 * u, midR - midL, GOLD, Paint.Align.CENTER);
+        fitLabel(c, chTitle, (midL + midR) / 2f, y + 34 * u, 25 * u, midR - midL, GOLD, Paint.Align.CENTER);
         y += bh + 16 * u;
 
-        // Card 1: ¿Dónde ir ahora?
-        y = drawGuideCard(c, in, y, u, "¿Dónde ir ahora?", new String[]{ ch.where }, 0xFF183060, 0xFF80C8FF, false);
+        // Card 1: Objetivo y ruta clara
+        y = drawGuideCard(c, in, y, u, "Objetivo y ruta", new String[]{ ch.where }, 0xFF183060, 0xFF80C8FF, false);
         // Card 2: Equipo recomendado para esta zona
         y = drawGuideCard(c, in, y, u, "Equipo recomendado en esta zona", new String[]{ ch.team }, 0xFF123A30, 0xFF80F0B8, false);
-        // Card 3: Pistas paso a paso
-        y = drawGuideCard(c, in, y, u, "Pistas y pasos", ch.hints, 0xFF14244C, 0xFF9AE8B0, true);
-        // Card 4: Secundarias disponibles aquí
-        y = drawGuideCard(c, in, y, u, "Opcional y secundarias", ch.sidequests, 0xFF1A2048, 0xFFE0B8FF, true);
-        // Card 4: Perdibles en este tramo (if viewing current chapter)
+        // Card 3: Claves de la zona y preparación
+        y = drawGuideCard(c, in, y, u, "Claves y orientación de la zona", ch.hints, 0xFF14244C, 0xFF9AE8B0, true);
+        // Card 4: Notas específicas de New Threat 2.0
+        if (nt2On && ch.ntNotes != null && ch.ntNotes.length > 0) {
+            y = drawGuideCard(c, in, y, u, "New Threat 2.0 (Cambios y avisos del mod)", ch.ntNotes, 0xFF2E1644, 0xFFE6A8FF, true);
+        }
+        // Card 5: Exploración y secundarias disponibles aquí
+        y = drawGuideCard(c, in, y, u, "Exploración y secundarias", ch.sidequests, 0xFF1A2048, 0xFFB8D8FF, true);
+        // Card 6: Perdibles en este tramo (if viewing current chapter)
         if (idx == curIdx) {
             Missables.Stretch ms = Missables.at(gm);
             if (ms != null) {
@@ -2305,52 +2325,89 @@ public class CompanionView extends View {
             label(c, "The world map appears after the game files are found", in.centerX(), in.top + 70 * u, 28 * u, DIM, Paint.Align.CENTER);
             return in.top + 100 * u;
         }
-        // the map trimmed of its open-sea border (the land spans 5..95% across, 3..97% down), as
-        // big as the panel allows and centred; the legend sits inside it on the sea, bottom left
-        final float cx0 = 0.05f, cx1 = 0.955f, cz0 = 0.03f, cz1 = 0.975f;
+        // Docked 4-layer toggle bar above the map (never overlaps northern islands)
+        RectF mapArea = new RectF(in);
+        if (tacticalMode) {
+            float bh = 40 * u, gap = 8 * u;
+            int nl = ChocoboGuide.LAYER_NAMES.length;
+            float bw = (in.width() - gap * (nl - 1)) / nl;
+            for (int i = 0; i < nl; i++) {
+                float bx = in.left + i * (bw + gap);
+                mapLayerBoxes[i].set(bx, in.top + 2 * u, bx + bw, in.top + 2 * u + bh);
+                boolean on = (mapLayerMask & (1 << i)) != 0;
+                int lc = ChocoboGuide.LAYER_COLORS[i];
+                fill.setShader(null);
+                fill.setColor(on ? ((lc & 0x00FFFFFF) | 0x35000000) : 0xFF141A30);
+                c.drawRoundRect(mapLayerBoxes[i], 10 * u, 10 * u, fill);
+                stroke.setColor(on ? lc : 0x45FFFFFF);
+                stroke.setStrokeWidth((on ? 2f : 1.3f) * u);
+                c.drawRoundRect(mapLayerBoxes[i], 10 * u, 10 * u, stroke);
+                String lbl = (on ? "● " : "○ ") + ChocoboGuide.LAYER_NAMES[i];
+                fitLabel(c, lbl, mapLayerBoxes[i].centerX(), mapLayerBoxes[i].centerY() + 7 * u, 20 * u, bw - 10 * u,
+                        on ? lc : DIM, Paint.Align.CENTER);
+            }
+            mapArea.top += bh + 10 * u;
+        }
+        // Full land bounds with margin for Round Island (top-right), Wutai (west), Quadra Magic (east), Cactus (south)
+        final float cx0 = 0.04f, cx1 = 0.965f, cz0 = 0.02f, cz1 = 0.985f;
         float cw = (cx1 - cx0) * WorldMap.WORLD_W, ch = (cz1 - cz0) * WorldMap.WORLD_H;
-        float mw = in.width(), mh = mw * ch / cw;
-        if (mh > in.height()) { mh = in.height(); mw = mh * cw / ch; }
-        RectF dst = new RectF(in.centerX() - mw / 2, in.centerY() - mh / 2, in.centerX() + mw / 2, in.centerY() + mh / 2);
+        float mw = mapArea.width(), mh = mw * ch / cw;
+        if (mh > mapArea.height()) { mh = mapArea.height(); mw = mh * cw / ch; }
+        RectF dst = new RectF(mapArea.centerX() - mw / 2, mapArea.centerY() - mh / 2,
+                mapArea.centerX() + mw / 2, mapArea.centerY() + mh / 2);
         android.graphics.Rect src = new android.graphics.Rect(Math.round(cx0 * map.getWidth()), Math.round(cz0 * map.getHeight()),
                 Math.round(cx1 * map.getWidth()), Math.round(cz1 * map.getHeight()));
         c.drawBitmap(map, src, dst, mapPaint);
         stroke.setColor(0x80FFFFFF);
         stroke.setStrokeWidth(2 * u);
         c.drawRect(dst, stroke);
-        if (tacticalMode) {
-            // World Map POIs overlay (towns & Materia caves / secrets)
-            if (mapPoisOn) {
-                for (ChocoboGuide.Poi p : ChocoboGuide.MAP_POIS) {
-                    float px = mapX(dst, Math.round(p.nx * WorldMap.WORLD_W), cx0, cx1);
-                    float py = mapY(dst, Math.round(p.nz * WorldMap.WORLD_H), cz0, cz1);
-                    fill.setShader(null);
-                    fill.setColor(0xD0081024);
-                    float lw = measure(p.label, 17 * u) + 10 * u;
-                    float lx = Math.max(dst.left + 4 * u, Math.min(dst.right - lw - 4 * u, px - lw / 2f));
-                    float ly = py - 24 * u;
-                    if (ly < dst.top + 4 * u) ly = py + 10 * u;
-                    r.set(lx, ly, lx + lw, ly + 22 * u);
-                    c.drawRoundRect(r, 6 * u, 6 * u, fill);
-                    label(c, p.label, r.centerX(), ly + 16 * u, 17 * u, p.secret ? GOLD : 0xFFDCE8FF, Paint.Align.CENTER);
-                    fill.setColor(p.secret ? GOLD : 0xFF7FC8FF);
-                    c.drawCircle(px, py, (p.secret ? 6 : 4.5f) * u, fill);
-                    stroke.setColor(0xFF0A1020);
-                    stroke.setStrokeWidth(1.5f * u);
-                    c.drawCircle(px, py, (p.secret ? 6 : 4.5f) * u, stroke);
+        if (tacticalMode && mapLayerMask != 0) {
+            // Draw visible POI pins with smart collision-avoiding labels
+            List<RectF> placed = new ArrayList<>();
+            float lsz = 15.5f * u, lh = 19 * u;
+            for (ChocoboGuide.Poi p : ChocoboGuide.MAP_POIS) {
+                if ((mapLayerMask & (1 << p.layer)) == 0) continue;
+                float px = mapX(dst, Math.round(p.nx * WorldMap.WORLD_W), cx0, cx1);
+                float py = mapY(dst, Math.round(p.nz * WorldMap.WORLD_H), cz0, cz1);
+                if (px < dst.left || px > dst.right || py < dst.top || py > dst.bottom) continue;
+                int lc = ChocoboGuide.LAYER_COLORS[p.layer];
+                // Pin dot
+                fill.setShader(null);
+                fill.setColor(lc);
+                float rad = (p.layer == ChocoboGuide.LAYER_SECRETS ? 5.2f : 4.5f) * u;
+                c.drawCircle(px, py, rad, fill);
+                stroke.setColor(0xFF060C1A);
+                stroke.setStrokeWidth(1.8f * u);
+                c.drawCircle(px, py, rad, stroke);
+
+                // Pick a non-overlapping label candidate (above, below, right, left)
+                float lw = measure(p.label, lsz) + 9 * u;
+                float[][] cands = {
+                    { px - lw / 2f, py - lh - 6 * u },
+                    { px - lw / 2f, py + 7 * u },
+                    { px + 7 * u, py - lh / 2f },
+                    { px - lw - 7 * u, py - lh / 2f }
+                };
+                RectF best = null;
+                for (float[] cd : cands) {
+                    float lx = Math.max(dst.left + 3 * u, Math.min(dst.right - lw - 3 * u, cd[0]));
+                    float ly = Math.max(dst.top + 3 * u, Math.min(dst.bottom - lh - 3 * u, cd[1]));
+                    RectF cand = new RectF(lx, ly, lx + lw, ly + lh);
+                    boolean hit = false;
+                    for (RectF prev : placed) {
+                        if (RectF.intersects(cand, prev)) { hit = true; break; }
+                    }
+                    if (!hit) { best = cand; break; }
+                    if (best == null) best = cand;
                 }
+                placed.add(best);
+                fill.setColor(0xD8081024);
+                c.drawRoundRect(best, 5 * u, 5 * u, fill);
+                stroke.setColor((lc & 0x00FFFFFF) | 0x70000000);
+                stroke.setStrokeWidth(1f * u);
+                c.drawRoundRect(best, 5 * u, 5 * u, stroke);
+                label(c, p.label, best.centerX(), best.bottom - 4.5f * u, lsz, lc, Paint.Align.CENTER);
             }
-            // Floating toggle button at top-right of map
-            String pt = mapPoisOn ? "Lugares: ON" : "Lugares: OFF";
-            float pw = measure(pt, 21 * u) + 22 * u, ph = 38 * u;
-            mapPoiBtnBox.set(dst.right - 10 * u - pw, dst.top + 10 * u, dst.right - 10 * u, dst.top + 10 * u + ph);
-            fill.setShader(null);
-            fill.setColor(mapPoisOn ? 0xD0163A5E : 0xC0141828);
-            c.drawRoundRect(mapPoiBtnBox, 10 * u, 10 * u, fill);
-            stroke.setColor(mapPoisOn ? GOLD : 0x80FFFFFF);
-            stroke.setStrokeWidth(2 * u);
-            c.drawRoundRect(mapPoiBtnBox, 10 * u, 10 * u, stroke);
-            label(c, pt, mapPoiBtnBox.centerX(), mapPoiBtnBox.centerY() + 8 * u, 21 * u, mapPoisOn ? GOLD : LIGHT, Paint.Align.CENTER);
         }
         List<String> legend = new ArrayList<>();
         JSONArray veh = state.optJSONArray("veh");
@@ -3463,9 +3520,8 @@ public class CompanionView extends View {
                     // handled
                 } else if (!dragMoved && tacticalMode && shownView == V_ITEMS && checkItemFilterTap(x, y)) {
                     // handled
-                } else if (!dragMoved && tacticalMode && shownView == V_MAP && !mapPoiBtnBox.isEmpty() && mapPoiBtnBox.contains(x, y)) {
-                    Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
-                    mapPoisOn = !mapPoisOn;
+                } else if (!dragMoved && tacticalMode && shownView == V_MAP && checkMapLayerTap(x, y)) {
+                    // handled
                 } else if (!dragMoved && tacticalMode && shownView == V_MATERIA && checkMatSubTap(x, y)) {
                     // handled
                 } else if (!dragMoved && tacticalMode && checkStatusChipTap(x, y)) {
@@ -3538,6 +3594,24 @@ public class CompanionView extends View {
             storyManualIdx = -1;
             scroll[V_GUIDE] = 0;
             return true;
+        }
+        if (!nt2BtnBox.isEmpty() && nt2BtnBox.contains(x, y)) {
+            Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            nt2On = !nt2On;
+            prefs.edit().putBoolean("nt2_guide", nt2On).apply();
+            return true;
+        }
+        return false;
+    }
+
+    private boolean checkMapLayerTap(float x, float y) {
+        for (int i = 0; i < mapLayerBoxes.length; i++) {
+            if (!mapLayerBoxes[i].isEmpty() && mapLayerBoxes[i].contains(x, y)) {
+                Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                mapLayerMask ^= (1 << i);
+                prefs.edit().putInt("map_layers", mapLayerMask).apply();
+                return true;
+            }
         }
         return false;
     }

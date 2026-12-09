@@ -2,7 +2,7 @@ package com.ff7recomp;
 
 /**
  * Datos de cría de Chocobos (establos en vivo + guía paso a paso hasta el Chocobo Dorado)
- * y puntos de interés del Mapa del Mundo.
+ * y puntos de interés verificados del Mapa del Mundo (con 4 capas activables).
  */
 final class ChocoboGuide {
     static String typeName(int t) {
@@ -40,37 +40,75 @@ final class ChocoboGuide {
           "Gana carreras con ambos (clase S) y críalos usando Nuez Zeio (robada a Duende en las Islas Duende del noreste). El Chocobo Dorado cruza océanos y montañas hasta la Isla de los Caballeros." }
     };
 
-    /** Puntos de interés en el Mapa del Mundo: { nombre, x_norm (0..1), z_norm (0..1), tipo (0 ciudad, 1 cueva/secreto) }. */
+    // Capas del mapa del mundo
+    static final int LAYER_TOWNS = 0;      // Ciudades y asentamientos
+    static final int LAYER_DUNGEONS = 1;   // Mazmorras, entradas de mina, pantano, templos
+    static final int LAYER_CHOCOBO = 2;    // Granja, Sabio y zonas de huellas de chocobo
+    static final int LAYER_SECRETS = 3;    // Cuevas de Materia, Gelnika, Lucrecia, islas secretas
+
+    static final String[] LAYER_NAMES = { "Ciudades", "Mazmorras", "Chocobos", "Secretos" };
+    static final int[] LAYER_COLORS = { 0xFF7FC8FF, 0xFFFFA858, 0xFFFFE060, 0xFFE0A8FF };
+
+    /** Puntos de interés calibrados sobre la malla real 9x7 de wm0.map (nx, nz en 0..1). */
     static final class Poi {
         final String label;
         final float nx, nz;
-        final boolean secret;
-        Poi(String label, float nx, float nz, boolean secret) {
-            this.label = label; this.nx = nx; this.nz = nz; this.secret = secret;
+        final int layer;
+        Poi(String label, float nx, float nz, int layer) {
+            this.label = label; this.nx = nx; this.nz = nz; this.layer = layer;
         }
     }
 
     static final Poi[] MAP_POIS = {
-        new Poi("Midgar", 0.655f, 0.505f, false),
-        new Poi("Granja Chocobo", 0.745f, 0.515f, false),
-        new Poi("Fuerte Cóndor", 0.650f, 0.665f, false),
-        new Poi("Junon", 0.575f, 0.560f, false),
-        new Poi("Costa del Sol", 0.480f, 0.490f, false),
-        new Poi("Gold Saucer", 0.365f, 0.565f, false),
-        new Poi("Cañón Cosmo", 0.255f, 0.610f, false),
-        new Poi("Bosque Antiguo", 0.275f, 0.565f, true),
-        new Poi("Nibelheim", 0.295f, 0.440f, false),
-        new Poi("Ciudad Cohete", 0.270f, 0.340f, false),
-        new Poi("Wutai", 0.115f, 0.255f, false),
-        new Poi("Mideel", 0.790f, 0.805f, false),
-        new Poi("Templo Ancianos", 0.670f, 0.780f, false),
-        new Poi("Cráter Norte", 0.490f, 0.175f, false),
-        new Poi("Isla Caballeros", 0.905f, 0.085f, true),
-        new Poi("Cueva Mímica", 0.105f, 0.165f, true),
-        new Poi("Cueva Magia×4", 0.855f, 0.445f, true),
-        new Poi("Cueva PG↔PM", 0.345f, 0.490f, true),
-        new Poi("Avión Gelnika", 0.475f, 0.595f, true),
-        new Poi("Islas Duende", 0.855f, 0.210f, true),
+        // --- Capa 0: Ciudades ---
+        new Poi("Midgar", 0.630f, 0.525f, LAYER_TOWNS),
+        new Poi("Kalm", 0.680f, 0.480f, LAYER_TOWNS),
+        new Poi("Junon", 0.585f, 0.638f, LAYER_TOWNS),
+        new Poi("Costa del Sol", 0.478f, 0.532f, LAYER_TOWNS),
+        new Poi("Corel Norte", 0.368f, 0.545f, LAYER_TOWNS),
+        new Poi("Gold Saucer", 0.398f, 0.665f, LAYER_TOWNS),
+        new Poi("Gongaga", 0.365f, 0.805f, LAYER_TOWNS),
+        new Poi("Cañón Cosmo", 0.285f, 0.745f, LAYER_TOWNS),
+        new Poi("Nibelheim", 0.305f, 0.595f, LAYER_TOWNS),
+        new Poi("Ciudad Cohete", 0.270f, 0.520f, LAYER_TOWNS),
+        new Poi("Wutai", 0.115f, 0.390f, LAYER_TOWNS),
+        new Poi("Ciudad Huesos", 0.530f, 0.395f, LAYER_TOWNS),
+        new Poi("Posada Icicle", 0.425f, 0.335f, LAYER_TOWNS),
+        new Poi("Mideel", 0.758f, 0.878f, LAYER_TOWNS),
+
+        // --- Capa 1: Mazmorras, Minas y Pantano ---
+        new Poi("Pantano (Serpiente)", 0.768f, 0.635f, LAYER_DUNGEONS),
+        new Poi("Mina Mitrilo (Este)", 0.742f, 0.672f, LAYER_DUNGEONS),
+        new Poi("Mina Mitrilo (Oeste)", 0.695f, 0.665f, LAYER_DUNGEONS),
+        new Poi("Fuerte Cóndor", 0.698f, 0.748f, LAYER_DUNGEONS),
+        new Poi("Monte Corel", 0.415f, 0.565f, LAYER_DUNGEONS),
+        new Poi("Monte Nibel", 0.315f, 0.555f, LAYER_DUNGEONS),
+        new Poi("Templo Ancianos", 0.578f, 0.805f, LAYER_DUNGEONS),
+        new Poi("Bosque / C. Olvidada", 0.542f, 0.355f, LAYER_DUNGEONS),
+        new Poi("Bosque Antiguo", 0.318f, 0.700f, LAYER_DUNGEONS),
+        new Poi("Cráter Norte", 0.445f, 0.155f, LAYER_DUNGEONS),
+
+        // --- Capa 2: Chocobos (Granja, Sabio y zonas de huellas) ---
+        new Poi("Granja Chocobo", 0.822f, 0.585f, LAYER_CHOCOBO),
+        new Poi("Sabio Chocobo", 0.472f, 0.245f, LAYER_CHOCOBO),
+        new Poi("Huellas: Granja", 0.840f, 0.575f, LAYER_CHOCOBO),
+        new Poi("Huellas: Junon", 0.665f, 0.715f, LAYER_CHOCOBO),
+        new Poi("Huellas: Bueno (GS)", 0.420f, 0.620f, LAYER_CHOCOBO),
+        new Poi("Huellas: Cohete", 0.245f, 0.455f, LAYER_CHOCOBO),
+        new Poi("Huellas: Genial (Mideel)", 0.790f, 0.855f, LAYER_CHOCOBO),
+        new Poi("Huellas: Maravilloso", 0.405f, 0.365f, LAYER_CHOCOBO),
+
+        // --- Capa 3: Secretos y Cuevas de Materia ---
+        new Poi("Cueva Hombre Dormido", 0.655f, 0.625f, LAYER_SECRETS),
+        new Poi("Casa Armero", 0.468f, 0.708f, LAYER_SECRETS),
+        new Poi("Cueva Lucrecia", 0.348f, 0.635f, LAYER_SECRETS),
+        new Poi("Avión Gelnika (Sub)", 0.485f, 0.635f, LAYER_SECRETS),
+        new Poi("Cueva PG↔PM", 0.378f, 0.465f, LAYER_SECRETS),
+        new Poi("Cueva Mímica", 0.178f, 0.562f, LAYER_SECRETS),
+        new Poi("Cueva Magia×4", 0.927f, 0.625f, LAYER_SECRETS),
+        new Poi("Isla Caballeros", 0.890f, 0.060f, LAYER_SECRETS),
+        new Poi("Islas Duende (Zeio)", 0.840f, 0.360f, LAYER_SECRETS),
+        new Poi("Isla Cactus", 0.260f, 0.955f, LAYER_SECRETS),
     };
 
     private ChocoboGuide() { }
