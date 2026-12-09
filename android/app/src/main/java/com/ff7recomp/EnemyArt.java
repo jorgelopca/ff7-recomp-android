@@ -528,7 +528,12 @@ final class EnemyArt {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestProperty("User-Agent", "FF7RecompCompanion/1.0");
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+            conn.setRequestProperty("Accept", "image/webp,image/png,image/*,*/*;q=0.8");
+            if (urlStr.contains("wikia.nocookie.net") || urlStr.contains("fandom.com")) {
+                conn.setRequestProperty("Referer", "https://finalfantasy.fandom.com/");
+            }
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(8000);
             conn.setInstanceFollowRedirects(true);
