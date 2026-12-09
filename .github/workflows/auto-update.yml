@@ -66,6 +66,7 @@ jobs:
         if: steps.check.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           UP_TAG: ${{ steps.check.outputs.up_tag }}
         run: |
           git config user.name "FF7Recomp Auto-Updater"
@@ -77,6 +78,7 @@ jobs:
           if ! git rebase upstream/main; then
             git rebase --abort || true
             gh issue create \
+              --repo "$GH_REPO" \
               --title "Auto-update conflict on ${UP_TAG}" \
               --body "Automatic rebase of \`tactical\` onto \`bhuiyah/ff7-recomp-android\` (${UP_TAG}) encountered a merge conflict. Please rebase manually and push to \`tactical\`." \
               || true
@@ -143,6 +145,7 @@ jobs:
         if: steps.check.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           UP_TAG: ${{ steps.check.outputs.up_tag }}
           UP_BODY: ${{ steps.check.outputs.up_body }}
         run: |
@@ -158,11 +161,12 @@ jobs:
           ${UP_BODY}
           EOF
 
-          if gh release view "$UP_TAG" >/dev/null 2>&1; then
-            gh release upload "$UP_TAG" "$OUT_APK" --clobber
-            gh release edit "$UP_TAG" --notes-file /tmp/release_notes.md
+          if gh release view "$UP_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$UP_TAG" "$OUT_APK" --repo "$GH_REPO" --clobber
+            gh release edit "$UP_TAG" --repo "$GH_REPO" --notes-file /tmp/release_notes.md
           else
             gh release create "$UP_TAG" "$OUT_APK" \
+              --repo "$GH_REPO" \
               --target tactical \
               --title "${UP_TAG} (Modo Táctico ES)" \
               --notes-file /tmp/release_notes.md
