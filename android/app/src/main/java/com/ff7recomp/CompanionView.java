@@ -244,6 +244,13 @@ public class CompanionView extends View {
     }
     private final List<StatusChipHit> statusChipHits = new ArrayList<>();
     private StatusGuide.Entry statusPopup;
+    // Tactical Mode: tappable compact enemy cards & live detail popup
+    private static final class EnemyCardHit {
+        final RectF box; final String kind;
+        EnemyCardHit(RectF box, String kind) { this.box = box; this.kind = kind; }
+    }
+    private final List<EnemyCardHit> enemyCardHits = new ArrayList<>();
+    private String enemyPopupKind;
     // Tactical Mode: Materias sub-tabs + Optimizer/Presets/Undo modal
     private static final String[] MAT_SUBS = { "Equipadas", "Activos", "Posibles", "Guía" };
     private int matSub = 0;
@@ -490,6 +497,7 @@ public class CompanionView extends View {
         fill.setShader(null);
         bmShown = false;
         statusChipHits.clear();
+        enemyCardHits.clear();
         for (RectF mb : matSubBoxes) mb.setEmpty();
         for (RectF gb : guideSubBoxes) gb.setEmpty();
         for (RectF fb : itemFilterBoxes) fb.setEmpty();
@@ -516,7 +524,7 @@ public class CompanionView extends View {
         float deckH = deck ? (nar ? 212 * u : 110 * u) : 0, deckT = deck ? H - pad - deckH : H;
 
         JSONArray layout = state.optJSONArray("layout");
-        if (!battle) bmMore = bmFull;   // each battle starts as Settings > Display chose
+        if (!battle) { bmMore = bmFull; enemyPopupKind = null; }   // each battle starts as Settings > Display chose
         boolean bmEnabled = battleMenuOn && !tacticalMode;
         JSONObject bmCompact = battle && bmEnabled && !bmMore && onHide == null && (layout == null || layout.length() == 0)
                 ? state.optJSONObject("bm") : null;
@@ -725,6 +733,7 @@ public class CompanionView extends View {
         drawDeck(c, W, u, pad, deckT, deckH, battle);
         if (optPopupOpen) drawOptPopup(c, W, H, u);
         else if (statusPopup != null) drawStatusPopup(c, W, H, u, statusPopup);
+        else if (enemyPopupKind != null) drawEnemyPopup(c, W, H, u);
         if (flash != null && System.currentTimeMillis() < flashUntil) {
             float fy = deckT - 22 * u;
             float fw = measure(flash, 36 * u) + 40 * u;
@@ -943,7 +952,9 @@ public class CompanionView extends View {
             float y = ct + 58 * u + rowH * 0.72f;
             label(c, tacticalMode ? "PG" : "HP", x, y, 23 * u, LABEL, Paint.Align.LEFT);
             bar(c, bx, y - 13 * u, bw, 11 * u, hf, hf <= 0.25 ? 0xFFE0B020 : 0xFF5EC8F0, hf <= 0.25 ? 0xFFF0D060 : 0xFF2F6FD8);
-            label(c, String.valueOf(hp), xr, y, 25 * u, hf <= 0.25 ? LOW : WHITE, Paint.Align.RIGHT);
+            String hpDisp = (tacticalMode && battle) ? (hpPct(hp, mhp) + "%") : String.valueOf(hp);
+            int hpCol = hp <= 0 ? 0xFFFF6868 : (hf <= 0.25 ? LOW : WHITE);
+            label(c, hpDisp, xr, y, 25 * u, hpCol, Paint.Align.RIGHT);
             y += rowH;
             int atb = m.optInt("atb", -1);
             int mp = m.optInt("mp"), mmp = Math.max(1, m.optInt("mmp"));
@@ -1100,6 +1111,24 @@ public class CompanionView extends View {
         return y + h + 2 * u;
     }
 
+    private static int hpPct(int hp, int mhp) {
+        if (hp <= 0 || mhp <= 0) return 0;
+        int p = (int) Math.round(100.0 * hp / mhp);
+        return Math.max(1, Math.min(100, p));
+    }
+
+    private static int enemyBarHi(double f) {
+        if (f <= 0.20) return 0xFFFF6860;
+        if (f <= 0.50) return 0xFFF5C84A;
+        return 0xFF60D070;
+    }
+
+    private static int enemyBarLo(double f) {
+        if (f <= 0.20) return 0xFFC02828;
+        if (f <= 0.50) return 0xFFC88818;
+        return 0xFF2E9E4E;
+    }
+
     /** Battle: each kind of enemy once (HP of each), then what Sense would tell about it. */
     private float drawEnemies(Canvas c, RectF in, float y, float u) {
         JSONArray en = state.optJSONArray("enemies");
@@ -1121,50 +1150,7 @@ public class CompanionView extends View {
             l.add(e);
         }
         if (tacticalMode) {
-            // Live Battle Loot summary (EXP / AP / Gil)
-            JSONArray bloot = state.optJSONArray("bloot");
-            if (bloot != null && (bloot.optInt(0) > 0 || bloot.optInt(1) > 0 || bloot.optInt(2) > 0)) {
-                RectF lb = new RectF(in.left, y + 4 * u, in.right, y + 48 * u);
-                fill.setShader(null);
-                fill.setColor(0xFF14244C);
-                c.drawRoundRect(lb, 10 * u, 10 * u, fill);
-                stroke.setColor(0x608FB4E8);
-                stroke.setStrokeWidth(1.5f * u);
-                c.drawRoundRect(lb, 10 * u, 10 * u, stroke);
-                String lt = "Botín: +" + grouped(bloot.optLong(0)) + " EXP  ·  +" + grouped(bloot.optLong(1))
-                        + " AP  ·  +" + grouped(bloot.optLong(2)) + " G";
-                fitLabel(c, lt, lb.centerX(), lb.centerY() + 9 * u, 24 * u, lb.width() - 20 * u, 0xFFB8E0FF, Paint.Align.CENTER);
-                y += 56 * u;
-            }
-            // Live Enemy Skill learnable alert!
-            int esMask = state.optInt("eskill", 0);
-            int esEq = state.optInt("eskill_eq", -1);
-            List<String> esAlerts = new ArrayList<>();
-            for (String enemyName : kinds.keySet()) {
-                for (EnemySkillGuide.Skill sk : EnemySkillGuide.unlearnedFromEnemy(enemyName, esMask)) {
-                    String note = sk.name + " (" + enemyName + (sk.manip ? " · Manipular" : "") + ")";
-                    if (!esAlerts.contains(note)) esAlerts.add(note);
-                }
-            }
-            if (!esAlerts.isEmpty()) {
-                String txt = "¡Hab. Enemiga!: " + android.text.TextUtils.join(" | ", esAlerts)
-                        + (esEq < 0 ? "  [Equipa Hab. Enemiga]" : "");
-                List<String> alines = wrap(txt, 23 * u, in.width() - 28 * u);
-                float ah = 18 * u + alines.size() * 30 * u;
-                RectF ab = new RectF(in.left, y + 2 * u, in.right, y + 2 * u + ah);
-                fill.setShader(null);
-                fill.setColor(0xFF4A3808);
-                c.drawRoundRect(ab, 10 * u, 10 * u, fill);
-                stroke.setColor(0xFFFFD24A);
-                stroke.setStrokeWidth(2.5f * u);
-                c.drawRoundRect(ab, 10 * u, 10 * u, stroke);
-                float ay = ab.top + 28 * u;
-                for (String al : alines) {
-                    label(c, al, ab.left + 14 * u, ay, 23 * u, 0xFFFFE880, Paint.Align.LEFT);
-                    ay += 30 * u;
-                }
-                y += ah + 10 * u;
-            }
+            return drawEnemiesCompact(c, in, y, u, kinds);
         }
         boolean firstKind = true;
         for (Map.Entry<String, List<JSONObject>> k : kinds.entrySet()) {
@@ -1250,12 +1236,461 @@ public class CompanionView extends View {
                 if (!st.isEmpty()) y = statusChipRow(c, in, y, u, tacticalMode ? "Estados" : "Status", st, tacticalMode, 0xFF4A3A0A, 0xFFFFE080);
             }
         }
-        if (tacticalMode) {
-            y += 10 * u;
-            label(c, "Toca cualquier estado para ver su efecto y cura", in.centerX(), y + 26 * u, 22 * u, DIM, Paint.Align.CENTER);
-            y += 38 * u;
-        }
         return y + 10 * u;
+    }
+
+    /** Compact tactical grid view for enemies: real bestiary renders, % HP, zero-scroll cards + tap for detail sheet. */
+    private float drawEnemiesCompact(Canvas c, RectF in, float y, float u, Map<String, List<JSONObject>> kinds) {
+        // 1. Slim live loot + hint strip
+        JSONArray bloot = state.optJSONArray("bloot");
+        boolean hasLoot = bloot != null && (bloot.optInt(0) > 0 || bloot.optInt(1) > 0 || bloot.optInt(2) > 0);
+        if (hasLoot) {
+            RectF lb = new RectF(in.left, y + 2 * u, in.right, y + 38 * u);
+            fill.setShader(null);
+            fill.setColor(0xFF14244C);
+            c.drawRoundRect(lb, 8 * u, 8 * u, fill);
+            stroke.setColor(0x558FB4E8);
+            stroke.setStrokeWidth(1.5f * u);
+            c.drawRoundRect(lb, 8 * u, 8 * u, stroke);
+            String lt = "+" + grouped(bloot.optLong(0)) + " EXP · +" + grouped(bloot.optLong(1)) + " AP · +" + grouped(bloot.optLong(2)) + " G";
+            String hint = "Toca tarjeta → Ficha ▸";
+            float hintW = measure(hint, 19 * u) + 14 * u;
+            if (lb.width() > 480 * u) {
+                label(c, hint, lb.right - 12 * u, lb.centerY() + 7 * u, 19 * u, 0xFF90B8E8, Paint.Align.RIGHT);
+                fitLabel(c, lt, lb.left + 12 * u, lb.centerY() + 7 * u, 21 * u, lb.width() - hintW - 22 * u, 0xFFB8E0FF, Paint.Align.LEFT);
+            } else {
+                fitLabel(c, lt, lb.centerX(), lb.centerY() + 7 * u, 20 * u, lb.width() - 16 * u, 0xFFB8E0FF, Paint.Align.CENTER);
+            }
+            y += 44 * u;
+        }
+        // 2. Learnable Enemy Skill banner (only when relevant)
+        int esMask = state.optInt("eskill", 0);
+        int esEq = state.optInt("eskill_eq", -1);
+        List<String> esAlerts = new ArrayList<>();
+        for (String enemyName : kinds.keySet()) {
+            for (EnemySkillGuide.Skill sk : EnemySkillGuide.unlearnedFromEnemy(enemyName, esMask)) {
+                String note = sk.name + " (" + enemyName + (sk.manip ? " · Manip." : "") + ")";
+                if (!esAlerts.contains(note)) esAlerts.add(note);
+            }
+        }
+        if (!esAlerts.isEmpty()) {
+            String txt = "¡Hab. Enemiga!: " + android.text.TextUtils.join(" | ", esAlerts)
+                    + (esEq < 0 ? " [Sin equipar]" : "");
+            List<String> alines = wrap(txt, 20 * u, in.width() - 24 * u);
+            float ah = 14 * u + alines.size() * 25 * u;
+            RectF ab = new RectF(in.left, y, in.right, y + ah);
+            fill.setShader(null);
+            fill.setColor(0xFF4A3808);
+            c.drawRoundRect(ab, 8 * u, 8 * u, fill);
+            stroke.setColor(0xFFFFD24A);
+            stroke.setStrokeWidth(2 * u);
+            c.drawRoundRect(ab, 8 * u, 8 * u, stroke);
+            float ay = ab.top + 22 * u;
+            for (String al : alines) {
+                label(c, al, ab.left + 12 * u, ay, 20 * u, 0xFFFFE880, Paint.Align.LEFT);
+                ay += 25 * u;
+            }
+            y += ah + 8 * u;
+        }
+
+        // 3. Adaptive compact card grid (1 col if single kind or narrow; 2 cols when 2-3 kinds)
+        List<Map.Entry<String, List<JSONObject>>> entries = new ArrayList<>(kinds.entrySet());
+        int total = entries.size();
+        boolean twoCol = total >= 2 && in.width() >= 520 * u;
+        float gap = 10 * u;
+        int idx = 0;
+        while (idx < total) {
+            boolean pair = twoCol && (idx + 1 < total);
+            if (pair) {
+                float cw = (in.width() - gap) / 2f;
+                Map.Entry<String, List<JSONObject>> eL = entries.get(idx);
+                Map.Entry<String, List<JSONObject>> eR = entries.get(idx + 1);
+                float hL = measureEnemyCardH(eL.getValue(), cw, true, u);
+                float hR = measureEnemyCardH(eR.getValue(), cw, true, u);
+                float rowH = Math.max(hL, hR);
+                drawEnemyCard(c, new RectF(in.left, y, in.left + cw, y + rowH), eL.getKey(), eL.getValue(), true, u);
+                drawEnemyCard(c, new RectF(in.left + cw + gap, y, in.right, y + rowH), eR.getKey(), eR.getValue(), true, u);
+                y += rowH + gap;
+                idx += 2;
+            } else {
+                Map.Entry<String, List<JSONObject>> eOne = entries.get(idx);
+                float rowH = measureEnemyCardH(eOne.getValue(), in.width(), false, u);
+                drawEnemyCard(c, new RectF(in.left, y, in.right, y + rowH), eOne.getKey(), eOne.getValue(), false, u);
+                y += rowH + gap;
+                idx += 1;
+            }
+        }
+        return y + 4 * u;
+    }
+
+    private static final class MiniTag {
+        final String text; final int bg, fg; final String statusKey;
+        MiniTag(String text, int bg, int fg, String statusKey) {
+            this.text = text; this.bg = bg; this.fg = fg; this.statusKey = statusKey;
+        }
+    }
+
+    private List<MiniTag> buildEnemyMiniTags(JSONObject e, List<JSONObject> list) {
+        List<MiniTag> tags = new ArrayList<>();
+        for (String w : translateElements(strings(e.optJSONArray("weak"))))
+            tags.add(new MiniTag("Déb:" + w, 0xFF6A1E1E, 0xFFFF9A8A, null));
+        for (String a : translateElements(strings(e.optJSONArray("absorb"))))
+            tags.add(new MiniTag("Abs:" + a, 0xFF0E4A50, 0xFF8AF0F0, null));
+        for (String v : translateElements(strings(e.optJSONArray("void"))))
+            tags.add(new MiniTag("Anu:" + v, 0xFF2A2E3E, 0xFFD0D4E0, null));
+        for (String h : translateElements(strings(e.optJSONArray("half"))))
+            tags.add(new MiniTag("½:" + h, 0xFF1E3060, 0xFFA8C4FF, null));
+        // Active statuses across instances (unique)
+        List<String> stSeen = new ArrayList<>();
+        for (JSONObject one : list) {
+            for (String sk : strings(one.optJSONArray("status"))) {
+                if (!stSeen.contains(sk)) {
+                    stSeen.add(sk);
+                    boolean pos = StatusGuide.isPositive(sk);
+                    tags.add(new MiniTag(StatusGuide.statusNameEs(sk),
+                            pos ? 0xFF0E4A50 : 0xFF5A2A0A, pos ? 0xFF8AF0F0 : 0xFFFFE080, sk));
+                }
+            }
+        }
+        return tags;
+    }
+
+    private String buildEnemyLootLine(JSONObject e, boolean[] rareOut) {
+        StringBuilder sb = new StringBuilder();
+        List<String> steals = strings(e.optJSONArray("steal"));
+        if (!steals.isEmpty()) {
+            boolean rare = false;
+            for (String s : steals) if (EnemySkillGuide.isRareLoot(s)) rare = true;
+            if (rare && rareOut != null) rareOut[0] = true;
+            sb.append(rare ? "★Robar: " : "Robar: ").append(steals.get(0));
+            if (steals.size() > 1) sb.append("+");
+        }
+        String morph = e.optString("morph");
+        if (!morph.isEmpty()) {
+            boolean rareM = EnemySkillGuide.isRareLoot(morph);
+            if (rareM && rareOut != null) rareOut[0] = true;
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(rareM ? "★Morfo: " : "Morfo: ").append(morph);
+        }
+        if (sb.length() == 0) {
+            List<String> drops = strings(e.optJSONArray("drop"));
+            if (!drops.isEmpty()) sb.append("Botín: ").append(drops.get(0));
+        }
+        return sb.toString();
+    }
+
+    private float measureEnemyCardH(List<JSONObject> list, float cardW, boolean compact, float u) {
+        JSONObject e = list.get(0);
+        float pad = (compact ? 10 : 12) * u;
+        float artS = (compact ? 70 : 96) * u;
+        int nInst = list.size();
+        float hpH = nInst == 1 ? (compact ? 42 : 48) * u : ((nInst + 1) / 2) * (compact ? 28 : 30) * u + 4 * u;
+        float topH = Math.max(artS, (compact ? 30 : 34) * u + hpH);
+
+        List<MiniTag> tags = buildEnemyMiniTags(e, list);
+        float tagH = 0;
+        if (!tags.isEmpty()) {
+            float tx = 0, avail = cardW - 2 * pad, tsz = (compact ? 17 : 19) * u, gap = 5 * u;
+            int rows = 1;
+            for (MiniTag mt : tags) {
+                float tw = measure(mt.text, tsz) + 14 * u;
+                if (tx > 0 && tx + tw > avail) {
+                    rows++;
+                    tx = 0;
+                    if (rows > 2) break;
+                }
+                tx += tw + gap;
+            }
+            tagH = Math.min(2, rows) * ((compact ? 25 : 28) * u + 4 * u) + 4 * u;
+        }
+        String loot = buildEnemyLootLine(e, null);
+        float lootH = loot.isEmpty() ? 0 : (compact ? 24 : 26) * u;
+        return pad + topH + (tagH > 0 ? 6 * u + tagH : 0) + (lootH > 0 ? 4 * u + lootH : 0) + pad;
+    }
+
+    private void drawEnemyCard(Canvas c, RectF box, String kindName, List<JSONObject> list, boolean compact, float u) {
+        JSONObject e = list.get(0);
+        int eid = e.optInt("eid", 0);
+        int maxHp = Math.max(1, e.optInt("mhp"));
+        boolean boss = EnemyArt.isBoss(eid, kindName, maxHp);
+        boolean allDead = true;
+        for (JSONObject one : list) if (one.optInt("hp") > 0) { allDead = false; break; }
+
+        fill.setShader(new LinearGradient(box.left, box.top, box.left, box.bottom,
+                boss ? 0xFF281C10 : 0xFF14224E, boss ? 0xFF160E08 : 0xFF0C1432, Shader.TileMode.CLAMP));
+        c.drawRoundRect(box, 12 * u, 12 * u, fill);
+        fill.setShader(null);
+        stroke.setColor(allDead ? 0x458090B0 : (boss ? 0xFFE5B840 : 0x6590B8F0));
+        stroke.setStrokeWidth((boss ? 2.4f : 1.6f) * u);
+        c.drawRoundRect(box, 12 * u, 12 * u, stroke);
+
+        float pad = (compact ? 10 : 12) * u;
+        float artS = (compact ? 70 : 96) * u;
+        RectF artBox = new RectF(box.left + pad, box.top + pad, box.left + pad + artS, box.top + pad + artS);
+        android.graphics.Bitmap art = EnemyArt.get(getContext(), eid, kindName, this::postInvalidate);
+        EnemyArt.drawPortrait(c, artBox, art, eid, kindName, boss, fill, stroke, text, mapPaint, u);
+
+        // Right of portrait: Name + Lv + Boss pill + % HP bar(s)
+        float rx = artBox.right + 10 * u, rr = box.right - pad;
+        String lvTxt = "Nv " + e.optInt("lv");
+        float lvSz = (compact ? 19 : 22) * u;
+        float rightUsed = measure(lvTxt, lvSz) + 6 * u;
+        label(c, lvTxt, rr, box.top + pad + (compact ? 21 : 25) * u, lvSz, LABEL, Paint.Align.RIGHT);
+        if (boss) {
+            String bt = "JEFE";
+            float bw = measure(bt, 16 * u) + 12 * u;
+            RectF bb = new RectF(rr - rightUsed - bw, box.top + pad + 2 * u, rr - rightUsed, box.top + pad + (compact ? 23 : 27) * u);
+            fill.setColor(0xFF6A4808);
+            c.drawRoundRect(bb, 6 * u, 6 * u, fill);
+            stroke.setColor(GOLD);
+            stroke.setStrokeWidth(1.2f * u);
+            c.drawRoundRect(bb, 6 * u, 6 * u, stroke);
+            label(c, bt, bb.centerX(), bb.bottom - 5 * u, 16 * u, 0xFFFFE878, Paint.Align.CENTER);
+            rightUsed += bw + 6 * u;
+        }
+        float nameSz = (compact ? 23 : 28) * u;
+        fitLabel(c, kindName, rx, box.top + pad + (compact ? 22 : 26) * u, nameSz, rr - rx - rightUsed - 4 * u,
+                allDead ? DIM : WHITE, Paint.Align.LEFT);
+
+        float hy = box.top + pad + (compact ? 32 : 38) * u;
+        if (list.size() == 1) {
+            int hp = e.optInt("hp");
+            double f = (double) hp / maxHp;
+            int pct = hpPct(hp, maxHp);
+            String ptxt = pct + "%";
+            float psz = (compact ? 22 : 26) * u;
+            float pw = measure("100%", psz) + 8 * u;
+            bar(c, rx, hy + 6 * u, Math.max(20 * u, rr - rx - pw), (compact ? 12 : 14) * u, f, enemyBarHi(f), enemyBarLo(f));
+            int pcol = hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : (f <= 0.50 ? LOW : WHITE));
+            label(c, ptxt, rr, hy + (compact ? 19 : 22) * u, psz, pcol, Paint.Align.RIGHT);
+        } else {
+            // Compact 2-column mini HP bars: A [===] 100% | B [== ] 45%
+            float colGap = 8 * u;
+            float colW = (rr - rx - colGap) / 2f;
+            float rowStep = (compact ? 28 : 30) * u;
+            float psz = (compact ? 18 : 20) * u;
+            float pctW = measure("100%", psz) + 4 * u;
+            float letW = (compact ? 18 : 20) * u;
+            for (int i = 0; i < list.size(); i++) {
+                JSONObject one = list.get(i);
+                int hp = one.optInt("hp"), mhp = Math.max(1, one.optInt("mhp"));
+                double f = (double) hp / mhp;
+                int pct = hpPct(hp, mhp);
+                int col = i % 2, row = i / 2;
+                float cx0 = rx + col * (colW + colGap);
+                float cx1 = cx0 + colW;
+                float cy = hy + row * rowStep;
+                label(c, String.valueOf((char) ('A' + i)), cx0, cy + 17 * u, psz, hp > 0 ? LABEL : DIM, Paint.Align.LEFT);
+                float barL = cx0 + letW, barW = Math.max(14 * u, cx1 - barL - pctW);
+                bar(c, barL, cy + 6 * u, barW, 9 * u, f, enemyBarHi(f), enemyBarLo(f));
+                int pcol = hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : (f <= 0.50 ? LOW : WHITE));
+                label(c, pct + "%", cx1, cy + 17 * u, psz, pcol, Paint.Align.RIGHT);
+            }
+        }
+
+        // Bottom inside card: compact elemental/status pills (max 2 tight rows) + loot line
+        float topH = Math.max(artS, (compact ? 30 : 34) * u
+                + (list.size() == 1 ? (compact ? 42 : 48) * u : ((list.size() + 1) / 2) * (compact ? 28 : 30) * u + 4 * u));
+        float curY = box.top + pad + topH + 4 * u;
+
+        List<MiniTag> tags = buildEnemyMiniTags(e, list);
+        if (!tags.isEmpty()) {
+            float tx = box.left + pad, maxX = box.right - pad;
+            float th = (compact ? 24 : 27) * u, tsz = (compact ? 17 : 19) * u, tgap = 5 * u;
+            int rows = 1;
+            for (MiniTag mt : tags) {
+                float tw = measure(mt.text, tsz) + 14 * u;
+                if (tx > box.left + pad && tx + tw > maxX) {
+                    rows++;
+                    if (rows > 2) break;
+                    tx = box.left + pad;
+                    curY += th + 4 * u;
+                }
+                RectF tb = new RectF(tx, curY, Math.min(maxX, tx + tw), curY + th);
+                fill.setColor(mt.bg);
+                c.drawRoundRect(tb, th / 2f, th / 2f, fill);
+                stroke.setColor(mt.fg & 0x90FFFFFF);
+                stroke.setStrokeWidth(1.3f * u);
+                c.drawRoundRect(tb, th / 2f, th / 2f, stroke);
+                label(c, mt.text, tb.centerX(), tb.bottom - (compact ? 6 : 7) * u, tsz, mt.fg, Paint.Align.CENTER);
+                if (mt.statusKey != null && tb.bottom > panelBox.top && tb.top < panelBox.bottom) {
+                    statusChipHits.add(new StatusChipHit(tb, mt.statusKey));
+                }
+                tx += tw + tgap;
+            }
+            curY += th + 6 * u;
+        }
+
+        boolean[] isRare = { false };
+        String lootLine = buildEnemyLootLine(e, isRare);
+        if (!lootLine.isEmpty()) {
+            fitLabel(c, lootLine, box.left + pad, box.bottom - pad - 2 * u, (compact ? 18 : 20) * u,
+                    box.width() - 2 * pad - 24 * u, isRare[0] ? GOLD : 0xFFC8D8F4, Paint.Align.LEFT);
+        }
+        label(c, "▸", box.right - pad, box.bottom - pad - 2 * u, 19 * u, 0x8090B8F0, Paint.Align.RIGHT);
+
+        if (box.bottom > panelBox.top && box.top < panelBox.bottom) {
+            enemyCardHits.add(new EnemyCardHit(new RectF(box), kindName));
+        }
+    }
+
+    /** Full live enemy detail popup (shown when tapping any compact enemy card in battle). */
+    private void drawEnemyPopup(Canvas c, float W, float H, float u) {
+        JSONArray en = state.optJSONArray("enemies");
+        List<JSONObject> list = new ArrayList<>();
+        if (en != null) {
+            for (int i = 0; i < en.length(); i++) {
+                JSONObject e = en.optJSONObject(i);
+                if (e == null) continue;
+                String k = e.optString("name");
+                if (k.isEmpty()) k = "#" + e.optInt("slot");
+                if (k.equals(enemyPopupKind)) list.add(e);
+            }
+        }
+        if (list.isEmpty()) { enemyPopupKind = null; return; }
+        JSONObject e = list.get(0);
+        int eid = e.optInt("eid", 0);
+        int mhp0 = Math.max(1, e.optInt("mhp"));
+        boolean boss = EnemyArt.isBoss(eid, enemyPopupKind, mhp0);
+
+        fill.setShader(null);
+        fill.setColor(0xCC000000);
+        c.drawRect(0, 0, W, H, fill);
+
+        float pw = Math.min(W - 40 * u, 860 * u);
+        float innerW = pw - 48 * u;
+        float artS = 116 * u;
+
+        // Gather detail rows (label, text, color)
+        List<String[]> rows = new ArrayList<>();
+        List<Integer> rowCols = new ArrayList<>();
+        List<String> wk = translateElements(strings(e.optJSONArray("weak")));
+        rows.add(new String[]{ "Débil", wk.isEmpty() ? "Ninguna" : android.text.TextUtils.join(" · ", wk) });
+        rowCols.add(wk.isEmpty() ? DIM : 0xFFFF9A8A);
+        List<String> ab = translateElements(strings(e.optJSONArray("absorb")));
+        if (!ab.isEmpty()) { rows.add(new String[]{ "Absorbe", android.text.TextUtils.join(" · ", ab) }); rowCols.add(0xFF8AF0F0); }
+        List<String> vd = translateElements(strings(e.optJSONArray("void")));
+        if (!vd.isEmpty()) { rows.add(new String[]{ "Anula", android.text.TextUtils.join(" · ", vd) }); rowCols.add(0xFFD0D4E0); }
+        List<String> hv = translateElements(strings(e.optJSONArray("half")));
+        if (!hv.isEmpty()) { rows.add(new String[]{ "Mitad", android.text.TextUtils.join(" · ", hv) }); rowCols.add(0xFFA8C4FF); }
+
+        List<String> steals = strings(e.optJSONArray("steal"));
+        if (!steals.isEmpty()) {
+            List<String> mk = new ArrayList<>();
+            boolean rare = false;
+            for (String s : steals) {
+                if (EnemySkillGuide.isRareLoot(s)) { mk.add("★ " + s); rare = true; } else mk.add(s);
+            }
+            rows.add(new String[]{ rare ? "★ Robar" : "Robar", android.text.TextUtils.join(" · ", mk) });
+            rowCols.add(GOLD);
+        }
+        List<String> drops = strings(e.optJSONArray("drop"));
+        if (!drops.isEmpty()) { rows.add(new String[]{ "Botín", android.text.TextUtils.join(" · ", drops) }); rowCols.add(WHITE); }
+        String morph = e.optString("morph");
+        if (!morph.isEmpty()) {
+            boolean rareM = EnemySkillGuide.isRareLoot(morph);
+            rows.add(new String[]{ rareM ? "★ Morfo" : "Morfo", (rareM ? "★ " : "") + morph });
+            rowCols.add(0xFFE8B4FF);
+        }
+        List<String> actSt = new ArrayList<>();
+        for (JSONObject one : list) {
+            for (String sk : strings(one.optJSONArray("status"))) {
+                String sn = StatusGuide.statusNameEs(sk);
+                if (!actSt.contains(sn)) actSt.add(sn);
+            }
+        }
+        if (!actSt.isEmpty()) { rows.add(new String[]{ "Estados", android.text.TextUtils.join(" · ", actSt) }); rowCols.add(0xFFFFE080); }
+        List<String> immRaw = strings(e.optJSONArray("immune"));
+        if (!immRaw.isEmpty()) {
+            List<String> immEs = new ArrayList<>();
+            for (String sk : immRaw) immEs.add(StatusGuide.statusNameEs(sk));
+            rows.add(new String[]{ "Inmune", android.text.TextUtils.join(", ", immEs) });
+            rowCols.add(0xFFB8C4DC);
+        }
+
+        // Measure dynamic height
+        float hpBlockH = list.size() == 1 ? 54 * u : ((list.size() + 1) / 2) * 32 * u + 8 * u;
+        float headH = Math.max(artS, 44 * u + hpBlockH);
+        float lblW = 135 * u;
+        List<List<String>> wrappedVals = new ArrayList<>(rows.size());
+        float bodyH = 0;
+        for (String[] row : rows) {
+            List<String> wl = wrap(row[1], 23 * u, innerW - lblW);
+            wrappedVals.add(wl);
+            bodyH += Math.max(1, wl.size()) * 30 * u + 12 * u;
+        }
+        float ph = Math.min(H - 36 * u, 24 * u + headH + 18 * u + bodyH + 44 * u);
+        float pl = (W - pw) / 2f, pt = (H - ph) / 2f;
+        window(c, pl, pt, pl + pw, pt + ph);
+
+        // Header: Portrait + Name + Lv + % HP
+        float pad = 24 * u;
+        RectF artBox = new RectF(pl + pad, pt + 20 * u, pl + pad + artS, pt + 20 * u + artS);
+        android.graphics.Bitmap art = EnemyArt.get(getContext(), eid, enemyPopupKind, this::postInvalidate);
+        EnemyArt.drawPortrait(c, artBox, art, eid, enemyPopupKind, boss, fill, stroke, text, mapPaint, u);
+
+        float rx = artBox.right + 16 * u, rr = pl + pw - pad;
+        String lvTxt = "Nv " + e.optInt("lv");
+        float rightW = measure(lvTxt, 25 * u) + 8 * u;
+        label(c, lvTxt, rr, pt + 48 * u, 25 * u, LABEL, Paint.Align.RIGHT);
+        if (boss) {
+            String bt = "JEFE";
+            float bw = measure(bt, 19 * u) + 16 * u;
+            RectF bb = new RectF(rr - rightW - bw, pt + 24 * u, rr - rightW, pt + 52 * u);
+            fill.setColor(0xFF6A4808);
+            c.drawRoundRect(bb, 8 * u, 8 * u, fill);
+            stroke.setColor(GOLD);
+            stroke.setStrokeWidth(1.5f * u);
+            c.drawRoundRect(bb, 8 * u, 8 * u, stroke);
+            label(c, bt, bb.centerX(), bb.bottom - 6 * u, 19 * u, 0xFFFFE878, Paint.Align.CENTER);
+            rightW += bw + 8 * u;
+        }
+        fitLabel(c, enemyPopupKind, rx, pt + 50 * u, 34 * u, rr - rx - rightW - 6 * u, WHITE, Paint.Align.LEFT);
+
+        float hy = pt + 66 * u;
+        if (list.size() == 1) {
+            int hp = e.optInt("hp");
+            double f = (double) hp / mhp0;
+            int pct = hpPct(hp, mhp0);
+            float pwTxt = measure("100%", 28 * u) + 10 * u;
+            bar(c, rx, hy + 10 * u, Math.max(40 * u, rr - rx - pwTxt), 16 * u, f, enemyBarHi(f), enemyBarLo(f));
+            label(c, pct + "%", rr, hy + 26 * u, 28 * u, hp <= 0 ? DIM : (f <= 0.20 ? 0xFFFF7870 : WHITE), Paint.Align.RIGHT);
+        } else {
+            float colGap = 12 * u, colW = (rr - rx - colGap) / 2f;
+            float pctW = measure("100%", 22 * u) + 6 * u;
+            for (int i = 0; i < list.size(); i++) {
+                JSONObject one = list.get(i);
+                int hp = one.optInt("hp"), mhp = Math.max(1, one.optInt("mhp"));
+                double f = (double) hp / mhp;
+                int col = i % 2, row = i / 2;
+                float cx0 = rx + col * (colW + colGap), cx1 = cx0 + colW, cy = hy + row * 32 * u;
+                label(c, String.valueOf((char) ('A' + i)), cx0, cy + 20 * u, 22 * u, hp > 0 ? LABEL : DIM, Paint.Align.LEFT);
+                bar(c, cx0 + 24 * u, cy + 8 * u, Math.max(20 * u, cx1 - cx0 - 24 * u - pctW), 11 * u, f, enemyBarHi(f), enemyBarLo(f));
+                label(c, hpPct(hp, mhp) + "%", cx1, cy + 20 * u, 22 * u, hp <= 0 ? DIM : WHITE, Paint.Align.RIGHT);
+            }
+        }
+
+        // Body rows (clipped safely inside modal)
+        float ry = pt + 20 * u + headH + 14 * u;
+        RectF modalIn = new RectF(pl + pad, ry, pl + pw - pad, pt + ph - 44 * u);
+        divider(c, modalIn, ry - 6 * u, u);
+        c.save();
+        c.clipRect(pl + 8 * u, ry, pl + pw - 8 * u, pt + ph - 40 * u);
+        for (int i = 0; i < rows.size(); i++) {
+            String[] row = rows.get(i);
+            List<String> wl = wrappedVals.get(i);
+            label(c, row[0], pl + pad, ry + 24 * u, 23 * u, LABEL, Paint.Align.LEFT);
+            int vc = rowCols.get(i);
+            float vy = ry + 24 * u;
+            for (String line : wl) {
+                label(c, line, pl + pad + lblW, vy, 23 * u, vc, Paint.Align.LEFT);
+                vy += 30 * u;
+            }
+            ry += Math.max(1, wl.size()) * 30 * u + 10 * u;
+            if (i < rows.size() - 1) divider(c, modalIn, ry - 4 * u, u);
+        }
+        c.restore();
+        label(c, "Toca en cualquier lugar para cerrar", pl + pw / 2f, pt + ph - 16 * u, 21 * u, DIM, Paint.Align.CENTER);
     }
 
     /** Draw a list of MateriaCombos.ComboItem cards. */
@@ -2944,6 +3379,13 @@ public class CompanionView extends View {
             }
             return true;
         }
+        if (enemyPopupKind != null) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                enemyPopupKind = null;
+                invalidate();
+            }
+            return true;
+        }
         if (battleMenuTouch(e)) return true;
         switch (e.getActionMasked()) {
         case MotionEvent.ACTION_DOWN:
@@ -3027,6 +3469,8 @@ public class CompanionView extends View {
                 } else if (!dragMoved && tacticalMode && shownView == V_MATERIA && checkMatSubTap(x, y)) {
                     // handled
                 } else if (!dragMoved && tacticalMode && checkStatusChipTap(x, y)) {
+                    // handled
+                } else if (!dragMoved && tacticalMode && checkEnemyCardTap(x, y)) {
                     // handled
                 } else if (!dragMoved) {
                     for (int i = 0; i < toggleBoxes.size(); i++) {
@@ -3149,6 +3593,17 @@ public class CompanionView extends View {
                     statusPopup = entry;
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    private boolean checkEnemyCardTap(float x, float y) {
+        for (EnemyCardHit h : enemyCardHits) {
+            if (h.box.contains(x, y)) {
+                Haptics.tap(CompanionView.this, android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                enemyPopupKind = h.kind;
+                return true;
             }
         }
         return false;

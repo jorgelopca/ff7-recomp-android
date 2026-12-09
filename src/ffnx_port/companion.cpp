@@ -662,8 +662,8 @@ std::string build_snapshot() {
             // the scene's enemy types (up to 3, 0xB8 bytes each, name first); the actor's
             // index is its type (1.02 US)
             std::string name = a.index < 3 ? ff7_name((const char *)(uintptr_t)(k_scene_enemies + 0xB8u * a.index), 32) : "";
-            snprintf(b, sizeof b, "%s{\"slot\":%d,\"name\":\"%s\",\"hp\":%d,\"mhp\":%d,\"lv\":%d,", first ? "" : ",", i - 3,
-                     name.c_str(), ff7_battle_hp_at_impact(i, a.currentHP), a.maxHP, (int)a.level);
+            snprintf(b, sizeof b, "%s{\"slot\":%d,\"eid\":%u,\"name\":\"%s\",\"hp\":%d,\"mhp\":%d,\"lv\":%d,", first ? "" : ",", i - 3,
+                     (unsigned)a.formationID, name.c_str(), ff7_battle_hp_at_impact(i, a.currentHP), a.maxHP, (int)a.level);
             j += b;
             if (a.index < 3) enemy_details(j, (const uint8_t *)(uintptr_t)(k_scene_enemies + 0xB8u * a.index), a.statusMask);
             j.back() = '}';
