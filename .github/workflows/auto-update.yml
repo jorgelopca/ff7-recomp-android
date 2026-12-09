@@ -144,8 +144,18 @@ jobs:
             echo "ERROR: DEBUG_KEYSTORE_B64 secret is not set!" >&2
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          echo "$DEBUG_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$HOME/.android/debug.keystore"
+          KS_PATH="/tmp/ff7_signing.keystore"
+          echo "$DEBUG_KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KS_PATH"
+          KS_SHA=$(keytool -list -v -keystore "$KS_PATH" -storepass android -alias androiddebugkey | grep -m1 "SHA256:" | sed 's/.*SHA256:[[:space:]]*//' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "Restored keystore SHA-256: $KS_SHA"
+          echo "EXPECTED_KS_SHA=$KS_SHA" >> "$GITHUB_ENV"
+          cat > /tmp/keystore.properties <<EOF
+          storeFile=${KS_PATH}
+          storePassword=android
+          keyAlias=androiddebugkey
+          keyPassword=android
+          EOF
+          echo "FF7_KEYSTORE_PROPERTIES=/tmp/keystore.properties" >> "$GITHUB_ENV"
 
       - name: Build signed APK with Gradle
         if: steps.check.outputs.should_build == 'true'
@@ -162,7 +172,17 @@ jobs:
           sed -i 's/\r$//' android/gradlew
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug --console=plain
+          ./gradlew assembleRelease --console=plain
+          cd ..
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          COMPILE_SDK=$(grep -oP "compileSdk\s+\K[0-9]+" android/app/build.gradle)
+          APK_SHA=$("$ANDROID_HOME/build-tools/${COMPILE_SDK}.0.0/apksigner" verify --print-certs "$APK" | grep -m1 "SHA-256 digest:" | awk '{print $NF}' | tr 'A-F' 'a-f')
+          echo "Built APK cert SHA-256:   $APK_SHA"
+          echo "Expected cert SHA-256:    $EXPECTED_KS_SHA"
+          if [ "$APK_SHA" != "$EXPECTED_KS_SHA" ]; then
+            echo "ERROR: APK certificate does not match signing keystore!" >&2
+            exit 1
+          fi
 
       - name: Publish GitHub Release
         if: steps.check.outputs.should_build == 'true'
@@ -175,7 +195,7 @@ jobs:
         run: |
           VER="${PUB_TAG#v}"
           OUT_APK="FF7Recomp-Tactical-${VER}.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT_APK"
+          cp android/app/build/outputs/apk/release/app-release.apk "$OUT_APK"
 
           cat > /tmp/release_notes.md <<EOF
           Actualización basada en **bhuiyah/ff7-recomp-android ${UP_TAG}** + **Modo Táctico / Guía (ES)** (interfaz de combate compacta con renders del bestiario, PG en porcentaje, ficha de enemigo al tocar, descripciones de objetos, estados de aliados/enemigos, optimizador por roles de lore con Morfo obligatorio, guía de historia, Habilidades Enemigas, Límites y Chocobos).
